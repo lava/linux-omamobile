@@ -1259,6 +1259,8 @@ static const struct aoc_soc_data zumapro_aoc_data = {
 
 static const struct of_device_id aoc_match[] = {
 	{
+		.compatible = "google,gs101-aoc",
+	}, {
 		.compatible = "google,gs201-aoc",
 		.data = &gs201_aoc_data,
 	},
