@@ -85,6 +85,7 @@
 #include <linux/arm-smccc.h>
 #include <linux/bitfield.h>
 #include <linux/debugfs.h>
+#include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/io.h>
@@ -266,6 +267,8 @@ struct gs201_pcie_cp {
 	void __iomem *cfg;
 	struct regmap *sysreg;
 	u32 sysreg_offset;
+	struct clk_bulk_data *clks;
+	int num_clks;
 	struct regmap *pmu;
 	u32 pmu_offset;
 	struct phy *phy;
@@ -1395,7 +1398,7 @@ static int cp_link_up(struct gs201_pcie_cp *cp, unsigned int speed)
 }
 
 /*
- * zumapro: exynos_pcie_rc_prog_viewport_cfg0() and _mem_outbound(), in
+ * gs101, zumapro: exynos_pcie_rc_prog_viewport_cfg0() and _mem_outbound(), in
  * place of the secure-ATU SMC. Region 0 maps the config window to bus 1
  * (the modem, device 0), region 1 the first 2 MiB of the memory window,
  * Google's limit. The controller's soft power reset clears both, so this
@@ -2234,6 +2237,16 @@ static int gs201_pcie_cp_probe(struct platform_device *pdev)
 	if (!cp->data)
 		return -ENODEV;
 	mutex_init(&cp->lock);
+
+	/*
+	 * gs101 has a CMU_HSI1 driver, which gates the controller's clocks as
+	 * unused after boot: take them before anything touches the controller.
+	 * On gs201 the node lists none, and the bootloader's clocks stay on.
+	 */
+	ret = devm_clk_bulk_get_all_enabled(dev, &cp->clks);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "controller clocks\n");
+	cp->num_clks = ret;
 	raw_spin_lock_init(&cp->cfg_lock);
 	raw_spin_lock_init(&cp->dbi_lock);
 	spin_lock_init(&cp->event_lock);
@@ -2462,6 +2475,15 @@ static void gs201_pcie_cp_shutdown(struct platform_device *pdev)
 	gs201_pcie_cp_remove(pdev);
 }
 
+/*
+ * gs201's GEN4A_0 wrapper and PHY. The secure-ATU SMC is refused here (0x3):
+ * stock's node says use-secure-atu = "false".
+ */
+static const struct gs201_pcie_cp_data gs101_pcie_cp_data = {
+	.host_atu = true,
+	.sleep_guard = true,
+};
+
 static const struct gs201_pcie_cp_data gs201_pcie_cp_data = {
 	.sleep_guard = true,
 };
@@ -2475,6 +2497,7 @@ static const struct gs201_pcie_cp_data zumapro_pcie_cp_data = {
 };
 
 static const struct of_device_id gs201_pcie_cp_of_match[] = {
+	{ .compatible = "google,gs101-pcie-cp", .data = &gs101_pcie_cp_data },
 	{ .compatible = "google,gs201-pcie-cp", .data = &gs201_pcie_cp_data },
 	{ .compatible = "google,zumapro-pcie-cp", .data = &zumapro_pcie_cp_data },
 	{ }
@@ -2494,5 +2517,5 @@ static struct platform_driver gs201_pcie_cp_driver = {
 };
 module_platform_driver(gs201_pcie_cp_driver);
 
-MODULE_DESCRIPTION("Google gs201 and zumapro PCIe modem link bring-up");
+MODULE_DESCRIPTION("Google gs101, gs201 and zumapro PCIe modem link bring-up");
 MODULE_LICENSE("GPL");
