@@ -252,3 +252,35 @@
 		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
 	};
 };
+
+/*
+ * The AoC (audio and sensor DSP), started through Trusty's GSA. The board id
+ * and revision are stock MP1.0's; the sensor rails are stock's L7S_SENSORS
+ * and L6S_PROX, which the AoC driver power-cycles and enables at probe.
+ */
+&trusty {
+	status = "okay";
+};
+
+&gsa {
+	status = "okay";
+};
+
+&aoc_sysmmu {
+	status = "okay";
+};
+
+&aoc_mbox {
+	status = "okay";
+};
+
+&aoc {
+	google,board-id = <0x20501>;
+	google,board-rev = <0x10000>;
+	/* D_TZPC_AOC: stock pd_aoc's need_smc, restored by an EL3 SMC */
+	google,tzpc-smc = <0x1a010204>;
+	sensor_1v8-supply = <&{/firmware/power-management/pmic-2/regulators/ldo7s}>;
+	sensor_3v3-supply = <&{/firmware/power-management/pmic-2/regulators/ldo6s}>;
+	sensor_power_list = "sensor_1v8", "sensor_3v3";
+	status = "okay";
+};
