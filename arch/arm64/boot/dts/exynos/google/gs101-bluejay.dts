@@ -11,6 +11,7 @@
 #include "gs101-pixel-common.dtsi"
 #include "gs101-bluejay-input.dtsi"
 #include "gs101-bluejay-wifi.dtsi"
+#include "gs101-bluejay-audio.dtsi"
 
 / {
 	model = "Bluejay";
