@@ -153,3 +153,16 @@
 		no-map;
 	};
 };
+
+/* ALIX touch: the nodes are in gs101-bluejay-input.dtsi. */
+&usi11 {
+	status = "okay";
+};
+
+&spi_11 {
+	status = "okay";
+};
+
+&bluejay_touch {
+	status = "okay";
+};
