@@ -166,3 +166,23 @@
 &bluejay_touch {
 	status = "okay";
 };
+
+/* Only the lowest operating point has been run on a 6a so far. */
+/ {
+	bluejay_gpu_opp: opp-table-bluejay-gpu {
+		compatible = "operating-points-v2";
+
+		opp-151000000 {
+			opp-hz = /bits/ 64 <151000000>;
+		};
+	};
+};
+
+&gpu {
+	mali-supply = <&s2mpg11_buck2s>;
+	g3d-l2-supply = <&s2mpg11_buck8s>;
+	g3d-m-supply = <&s2mpg11_ldo1s>;
+	int-m-supply = <&s2mpg10_buck7m>;
+	operating-points-v2 = <&bluejay_gpu_opp>;
+	status = "okay";
+};
