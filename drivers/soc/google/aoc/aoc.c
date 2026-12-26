@@ -1263,7 +1263,9 @@ static const struct aoc_soc_data zumapro_aoc_data = {
 
 static const struct of_device_id aoc_match[] = {
 	{
+		/* The same PCU, GPIO, doorbell and chipid layout as gs201 */
 		.compatible = "google,gs101-aoc",
+		.data = &gs201_aoc_data,
 	}, {
 		.compatible = "google,gs201-aoc",
 		.data = &gs201_aoc_data,
