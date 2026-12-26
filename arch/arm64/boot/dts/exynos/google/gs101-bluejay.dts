@@ -186,3 +186,24 @@
 	operating-points-v2 = <&bluejay_gpu_opp>;
 	status = "okay";
 };
+
+/* BCM4389 station Wi-Fi: the nodes are in gs101-bluejay-wifi.dtsi. */
+&bluejay_wlan_pwr {
+	status = "okay";
+};
+
+&bluejay_wifi_dma {
+	status = "okay";
+};
+
+&bluejay_pcie1_phy {
+	status = "okay";
+};
+
+&bluejay_pcie1 {
+	status = "okay";
+};
+
+&bluejay_wifi {
+	status = "okay";
+};
