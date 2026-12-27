@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 6a (bluejay) cameras
+ *
+ * From Google's GPL gs101-bluejay-camera.dtsi and
+ * gs101-bluejay-camera-pmic.dtsi. Everything that switches a supply is
+ * disabled here; an overlay enables it.
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+
+/*
+ * Camera power: two supplies switched by S2MPG11 GPIOs feed the SLG51000
+ * camera PMIC on PERIC0 USI7, which with LDO15S powers the modules. Stock
+ * raises GPIO1 (buck-boost), GPIO3 (buck) and GPIO0 (chip select) in that
+ * order, with 2, 2 and 10 ms after them.
+ *
+ * Stock's tree doesn't give the two supplies' voltages. The ones here are
+ * the Pixel 7 Pro's, which switches the same two with the same GPIOs of its
+ * sub-PMIC. Nothing sets them: they are descriptions only.
+ */
+/ {
+	pp3200_bb_cam: regulator-pp3200-bb-cam {
+		compatible = "regulator-fixed";
+		regulator-name = "PP3200_BB_CAM";
+		regulator-min-microvolt = <3200000>;
+		regulator-max-microvolt = <3200000>;
+		regulator-enable-ramp-delay = <2000>;
+		gpio = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
+
+	pp1300_cam: regulator-pp1300-cam {
+		compatible = "regulator-fixed";
+		regulator-name = "PP1300_CAM";
+		regulator-min-microvolt = <1300000>;
+		regulator-max-microvolt = <1300000>;
+		regulator-enable-ramp-delay = <2000>;
+		gpio = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
+};
+
+&s2mpg11 {
+	s2mpg11_gpio: gpio {
+		compatible = "samsung,s2mpg11-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		status = "disabled";
+	};
+
+	regulators {
+		/* the 1.8 V I/O supply of every camera sensor and EEPROM */
+		s2mpg11_ldo15s: ldo15s {
+			regulator-name = "vddio_cam";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			status = "disabled";
+		};
+	};
+};
+
+&hsi2c_7 {
+	cam_pmic: pmic@75 {
+		compatible = "dlg,slg51000";
+		reg = <0x75>;
+		dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
+		vdd-supply = <&pp3200_bb_cam>;
+		vin3-supply = <&pp3200_bb_cam>;
+		vin4-supply = <&pp3200_bb_cam>;
+		vin5-supply = <&pp1300_cam>;
+		vin6-supply = <&pp1300_cam>;
+		vin7-supply = <&pp3200_bb_cam>;
+		status = "disabled";
+
+		regulators {
+			/*
+			 * Stock writes selector 0x78 to LDO1. Google's driver
+			 * counts the high range from 2.2 V, which makes that
+			 * 2.8 V; the mainline driver counts from 2.4 V and calls
+			 * the same selector 3.0 V. This asks for stock's selector.
+			 */
+			cam_ldo1: ldo1 {
+				regulator-name = "vdda_cam";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+			};
+
+			/*
+			 * Stock sets no voltage: it stays at the chip's own
+			 * default. These are stock's limits.
+			 */
+			cam_ldo6: ldo6 {
+				regulator-name = "vddd_cam";
+				regulator-min-microvolt = <500000>;
+				regulator-max-microvolt = <1200000>;
+			};
+		};
+	};
+};
