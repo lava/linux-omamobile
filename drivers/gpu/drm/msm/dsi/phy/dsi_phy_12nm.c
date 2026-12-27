@@ -360,7 +360,8 @@ static int pll_12nm_enable_seq(struct dsi_pll_12nm *pll)
 
 	writel(0x49, base + SYS_CTRL);
 	wmb();
-	udelay(5);
+	/* 5 us per downstream; a longer settle gave a cleaner picture */
+	usleep_range(5000, 6000);
 	writel(0xc9, base + SYS_CTRL);
 	wmb();
 	udelay(50);
@@ -379,6 +380,17 @@ static void dsi_12nm_phy_hstx_drv_ctrl(struct msm_dsi_phy *phy, bool enable)
 	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE2);
 	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE3);
 	wmb();
+}
+
+static void pll_12nm_log(struct msm_dsi_phy *phy, const char *where)
+{
+	void __iomem *base = phy->base;
+
+	dev_info(&phy->pdev->dev,
+		 "12nm %s: sys=%02x stat=%02x cal=%02x %02x %02x hstx=%02x\n",
+		 where, readl(base + SYS_CTRL), readl(base + STAT0),
+		 readl(base + 0x29c), readl(base + 0x2a0), readl(base + 0x2a4),
+		 readl(base + HSTX_DRIV_INDATA_CTRL_LANE0));
 }
 
 /*
@@ -480,6 +492,7 @@ enable_gp:
 	dsi_12nm_phy_hstx_drv_ctrl(pll->phy, true);
 
 	pll->phy->pll_on = true;
+	pll_12nm_log(pll->phy, "vco_prepare");
 
 	dev_dbg(dev, "DSI PLL locked: vco %lu post_div %u gp_div %u pix_div %u\n",
 		pll->vco_rate, 1 << pll->post_div_sel, 1 << pll->gp_div_sel,
@@ -860,6 +873,7 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 
 	/* HS TX drivers are switched on by the PLL once it is locked */
 	dsi_12nm_phy_hstx_drv_ctrl(phy, phy->pll_on);
+	pll_12nm_log(phy, "phy_enable");
 
 	return 0;
 }
@@ -877,6 +891,7 @@ static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 	struct dsi_pll_12nm *pll = phy->tuning_cfg;
 	void __iomem *base = phy->base;
 
+	pll_12nm_log(phy, "link_clk_on before");
 	if (!phy->pll_on)
 		return;
 
@@ -894,12 +909,12 @@ static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 	udelay(1);
 	dsi_12nm_phy_hstx_drv_ctrl(phy, true);
 
-	dev_dbg(&phy->pdev->dev, "slew-rate cal: %02x %02x %02x\n",
-		readl(base + 0x29c), readl(base + 0x2a0), readl(base + 0x2a4));
+	pll_12nm_log(phy, "link_clk_on after");
 }
 
 static void dsi_12nm_phy_disable(struct msm_dsi_phy *phy)
 {
+	pll_12nm_log(phy, "phy_disable");
 	dsi_12nm_phy_hstx_drv_ctrl(phy, false);
 	writel(BIT(0) | BIT(3), phy->base + SYS_CTRL);
 	wmb();
