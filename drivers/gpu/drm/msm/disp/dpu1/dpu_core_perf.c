@@ -101,6 +101,14 @@ static u64 _dpu_core_perf_calc_clk(const struct dpu_perf_cfg *perf_cfg,
 
 	mode_clk = (u64)mode->vtotal * mode->hdisplay * drm_mode_vrefresh(mode);
 
+	/*
+	 * The interface pulls active pixels at the pixel clock rate, so the
+	 * core clock must never be below it. With a 1200x1920 panel the
+	 * formula above gives ~152 MHz while the pixel clock is 165 MHz: the
+	 * MDP underruns and the panel shows nothing.
+	 */
+	mode_clk = max_t(u64, mode_clk, (u64)mode->clock * 1000);
+
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		pstate = to_dpu_plane_state(plane->state);
 		if (!pstate)
