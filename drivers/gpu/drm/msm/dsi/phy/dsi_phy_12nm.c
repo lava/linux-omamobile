@@ -864,6 +864,40 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 	return 0;
 }
 
+/*
+ * Started at clk_prepare time the PLL locks, but the HS driver slew-rate
+ * calibration (DDL results at 0x29c/0x2a0/0x2a4) does not complete: the
+ * DSI controller clocks are not running yet. With bad calibration the HS
+ * signal is unusable and the panel stays black. Restarting the PLL once the
+ * controller is clocked (exactly what fixed it live) gives the same
+ * calibration as the bootloader (~0x3c/0x5e/0x7e).
+ */
+static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
+{
+	struct dsi_pll_12nm *pll = phy->tuning_cfg;
+	void __iomem *base = phy->base;
+
+	if (!phy->pll_on)
+		return;
+
+	writel(BIT(0) | BIT(3), base + SYS_CTRL);	/* 0x09 */
+	wmb();
+	udelay(10);
+
+	if (pll_12nm_enable_seq(pll)) {
+		dev_err(&phy->pdev->dev, "DSI PLL failed to re-lock\n");
+		return;
+	}
+
+	writel(readl(base + SSC0) | BIT(6), base + SSC0);	/* GP_CLK_EN */
+	dsi_12nm_phy_hstx_drv_ctrl(phy, false);
+	udelay(1);
+	dsi_12nm_phy_hstx_drv_ctrl(phy, true);
+
+	dev_dbg(&phy->pdev->dev, "slew-rate cal: %02x %02x %02x\n",
+		readl(base + 0x29c), readl(base + 0x2a0), readl(base + 0x2a4));
+}
+
 static void dsi_12nm_phy_disable(struct msm_dsi_phy *phy)
 {
 	dsi_12nm_phy_hstx_drv_ctrl(phy, false);
@@ -883,6 +917,7 @@ const struct msm_dsi_phy_cfg dsi_phy_12nm_cfgs = {
 		.enable = dsi_12nm_phy_enable,
 		.disable = dsi_12nm_phy_disable,
 		.pll_init = dsi_pll_12nm_init,
+		.link_clk_on = dsi_12nm_phy_link_clk_on,
 	},
 	.min_pll_rate = VCO_MIN_RATE,
 	.max_pll_rate = VCO_MAX_RATE,

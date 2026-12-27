@@ -799,6 +799,16 @@ res_en_fail:
 	return ret;
 }
 
+/* Returns true if the PHY did something that needs a DSI controller reset */
+bool msm_dsi_phy_link_clk_on(struct msm_dsi_phy *phy)
+{
+	if (!phy || !phy->cfg->ops.link_clk_on)
+		return false;
+
+	phy->cfg->ops.link_clk_on(phy);
+	return true;
+}
+
 void msm_dsi_phy_disable(struct msm_dsi_phy *phy)
 {
 	if (!phy || !phy->cfg->ops.disable)
