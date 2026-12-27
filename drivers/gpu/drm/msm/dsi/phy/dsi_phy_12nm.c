@@ -382,17 +382,6 @@ static void dsi_12nm_phy_hstx_drv_ctrl(struct msm_dsi_phy *phy, bool enable)
 	wmb();
 }
 
-static void pll_12nm_log(struct msm_dsi_phy *phy, const char *where)
-{
-	void __iomem *base = phy->base;
-
-	dev_info(&phy->pdev->dev,
-		 "12nm %s: sys=%02x stat=%02x cal=%02x %02x %02x hstx=%02x\n",
-		 where, readl(base + SYS_CTRL), readl(base + STAT0),
-		 readl(base + 0x29c), readl(base + 0x2a0), readl(base + 0x2a4),
-		 readl(base + HSTX_DRIV_INDATA_CTRL_LANE0));
-}
-
 /*
  * VCO clock ops
  */
@@ -492,7 +481,6 @@ enable_gp:
 	dsi_12nm_phy_hstx_drv_ctrl(pll->phy, true);
 
 	pll->phy->pll_on = true;
-	pll_12nm_log(pll->phy, "vco_prepare");
 
 	dev_dbg(dev, "DSI PLL locked: vco %lu post_div %u gp_div %u pix_div %u\n",
 		pll->vco_rate, 1 << pll->post_div_sel, 1 << pll->gp_div_sel,
@@ -879,7 +867,6 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 
 	/* HS TX drivers are switched on by the PLL once it is locked */
 	dsi_12nm_phy_hstx_drv_ctrl(phy, phy->pll_on);
-	pll_12nm_log(phy, "phy_enable");
 
 	return 0;
 }
@@ -904,7 +891,6 @@ static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 	void __iomem *base = phy->base;
 	int i;
 
-	pll_12nm_log(phy, "link_clk_on before");
 	if (!phy->pll_on)
 		return;
 
@@ -931,16 +917,15 @@ static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 
 		writel(readl(base + SSC0) | BIT(6), base + SSC0); /* GP_CLK_EN */
 		usleep_range(1000, 1500);
-		dev_info(&phy->pdev->dev, "12nm calibration attempt %d: %s\n",
-			 i, pll_12nm_cal_ok(phy) ? "ok" : "failed");
 	}
 
-	pll_12nm_log(phy, "link_clk_on after");
+	if (!pll_12nm_cal_ok(phy))
+		dev_warn(&phy->pdev->dev,
+			 "HS driver slew-rate calibration did not complete\n");
 }
 
 static void dsi_12nm_phy_disable(struct msm_dsi_phy *phy)
 {
-	pll_12nm_log(phy, "phy_disable");
 	dsi_12nm_phy_hstx_drv_ctrl(phy, false);
 	writel(BIT(0) | BIT(3), phy->base + SYS_CTRL);
 	wmb();

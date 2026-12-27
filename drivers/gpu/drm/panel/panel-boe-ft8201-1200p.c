@@ -4,13 +4,10 @@
 //   Copyright (c) 2013, The Linux Foundation. All rights reserved. (FIXME)
 
 #include <linux/backlight.h>
-#include <linux/debugfs.h>
-#include <linux/uaccess.h>
 #include <linux/delay.h>
 #include <linux/mod_devicetable.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 
 #include <drm/drm_edid.h>
 #include <drm/drm_mipi_dsi.h>
@@ -19,21 +16,10 @@
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 
-/*
- * Debug knob: keep the panel exactly as the bootloader left it (no reset,
- * no init sequence). Lets us tell a broken init sequence from a broken
- * HS video link.
- */
-static bool skip_init;
-module_param(skip_init, bool, 0444);
-MODULE_PARM_DESC(skip_init, "Do not reset/init the panel, keep bootloader state");
-
 struct boe_ft8201_1200p {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset_gpio;
-	struct dentry *debugfs;
-	char dbg_result[256];
 };
 
 static inline
@@ -115,11 +101,6 @@ static int boe_ft8201_1200p_prepare(struct drm_panel *panel)
 	struct device *dev = &ctx->dsi->dev;
 	int ret;
 
-	if (skip_init) {
-		dev_info(dev, "skip_init: keeping bootloader panel state\n");
-		return 0;
-	}
-
 	boe_ft8201_1200p_reset(ctx);
 
 	ret = boe_ft8201_1200p_on(ctx);
@@ -129,7 +110,6 @@ static int boe_ft8201_1200p_prepare(struct drm_panel *panel)
 		return ret;
 	}
 
-	dev_info(dev, "panel init sequence sent\n");
 	return 0;
 }
 
@@ -262,121 +242,6 @@ static void boe_ft8201_1200p_panel_remove(void *data)
 	drm_panel_remove(data);
 }
 
-/*
- * Debug interface: /sys/kernel/debug/ft8201/cmd
- *   echo "r 0a 1"     > cmd   DCS read of register 0x0a, 1 byte (LP mode)
- *   echo "rh 0a 1"    > cmd   same, HS mode
- *   echo "d 29"       > cmd   DCS write (LP), any number of bytes
- *   echo "g 50 5a 19" > cmd   generic write (LP)
- *   echo "init"       > cmd   reset + full init sequence
- *   echo "on"         > cmd   init sequence only (no reset)
- *   cat cmd                   result of the last command
- */
-static ssize_t ft8201_dbg_write(struct file *file, const char __user *ubuf,
-				size_t count, loff_t *ppos)
-{
-	struct boe_ft8201_1200p *ctx = file->private_data;
-	struct mipi_dsi_device *dsi = ctx->dsi;
-	char buf[128], *p, *tok;
-	u8 data[32], rx[16];
-	int n = 0, ret = 0, i, len;
-	unsigned long saved = dsi->mode_flags;
-	char op[8] = "";
-
-	if (count >= sizeof(buf))
-		return -EINVAL;
-	if (copy_from_user(buf, ubuf, count))
-		return -EFAULT;
-	buf[count] = 0;
-	p = strim(buf);
-
-	tok = strsep(&p, " ");
-	if (!tok)
-		return -EINVAL;
-	strscpy(op, tok, sizeof(op));
-
-	while (p && (tok = strsep(&p, " ")) && n < ARRAY_SIZE(data)) {
-		unsigned int v;
-
-		if (!*tok)
-			continue;
-		if (kstrtouint(tok, 16, &v) || v > 0xff)
-			return -EINVAL;
-		data[n++] = v;
-	}
-
-	if (!strcmp(op, "init")) {
-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-		usleep_range(2000, 3000);
-		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-		usleep_range(1000, 2000);
-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-		msleep(35);
-		ret = boe_ft8201_1200p_on(ctx);
-		snprintf(ctx->dbg_result, sizeof(ctx->dbg_result),
-			 "init: %d\n", ret);
-	} else if (!strcmp(op, "on")) {
-		ret = boe_ft8201_1200p_on(ctx);
-		snprintf(ctx->dbg_result, sizeof(ctx->dbg_result),
-			 "on: %d\n", ret);
-	} else if (!strcmp(op, "r") || !strcmp(op, "rh")) {
-		if (n < 1)
-			return -EINVAL;
-		len = n > 1 ? min_t(int, data[1], sizeof(rx)) : 1;
-		if (op[1] == 'h')
-			dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-		else
-			dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-		memset(rx, 0, sizeof(rx));
-		ret = mipi_dsi_dcs_read(dsi, data[0], rx, len);
-		dsi->mode_flags = saved;
-		len = scnprintf(ctx->dbg_result, sizeof(ctx->dbg_result),
-				"read %02x: ret=%d data:", data[0], ret);
-		for (i = 0; i < (ret > 0 ? ret : 0); i++)
-			len += scnprintf(ctx->dbg_result + len,
-					 sizeof(ctx->dbg_result) - len,
-					 " %02x", rx[i]);
-		scnprintf(ctx->dbg_result + len, sizeof(ctx->dbg_result) - len,
-			  "\n");
-	} else if (!strcmp(op, "d") || !strcmp(op, "g")) {
-		if (n < 1)
-			return -EINVAL;
-		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-		if (op[0] == 'd')
-			ret = mipi_dsi_dcs_write_buffer(dsi, data, n);
-		else
-			ret = mipi_dsi_generic_write(dsi, data, n);
-		dsi->mode_flags = saved;
-		snprintf(ctx->dbg_result, sizeof(ctx->dbg_result),
-			 "%s write of %d bytes: %d\n", op, n, ret);
-	} else {
-		return -EINVAL;
-	}
-
-	dev_info(&dsi->dev, "dbg: %s", ctx->dbg_result);
-	return count;
-}
-
-static ssize_t ft8201_dbg_read(struct file *file, char __user *ubuf,
-			       size_t count, loff_t *ppos)
-{
-	struct boe_ft8201_1200p *ctx = file->private_data;
-
-	return simple_read_from_buffer(ubuf, count, ppos, ctx->dbg_result,
-				       strlen(ctx->dbg_result));
-}
-
-static const struct file_operations ft8201_dbg_fops = {
-	.open = simple_open,
-	.write = ft8201_dbg_write,
-	.read = ft8201_dbg_read,
-};
-
-static void ft8201_dbg_remove(void *data)
-{
-	debugfs_remove_recursive(data);
-}
-
 static int boe_ft8201_1200p_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -389,8 +254,7 @@ static int boe_ft8201_1200p_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
-	ctx->reset_gpio = devm_gpiod_get(dev, "reset",
-					 skip_init ? GPIOD_ASIS : GPIOD_OUT_HIGH);
+	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");
@@ -422,10 +286,6 @@ static int boe_ft8201_1200p_probe(struct mipi_dsi_device *dsi)
 	ret = devm_add_action_or_reset(dev, boe_ft8201_1200p_panel_remove, &ctx->panel);
 	if (ret)
 		return ret;
-
-	ctx->debugfs = debugfs_create_dir("ft8201", NULL);
-	debugfs_create_file("cmd", 0600, ctx->debugfs, ctx, &ft8201_dbg_fops);
-	devm_add_action_or_reset(dev, ft8201_dbg_remove, ctx->debugfs);
 
 	return devm_mipi_dsi_attach(dev, dsi);
 }
