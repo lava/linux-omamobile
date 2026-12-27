@@ -131,3 +131,4 @@ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 obj-$(CONFIG_DRM_PANEL_HUAWEI_AGASSI) += panel-huawei-agassi.o
 obj-y += msm8916-generated/
 obj-y += msm89x7-generated/
+obj-$(CONFIG_DRM_PANEL_BOE_FT8201_1200P) += panel-boe-ft8201-1200p.o

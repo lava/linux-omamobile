@@ -1304,4 +1304,13 @@ config DRM_PANEL_HUAWEI_AGASSI
 	tristate "Huawei Agassi panel"
 	default DRM_PANEL_MSM89X7_GENERATED
 
+config DRM_PANEL_BOE_FT8201_1200P
+	tristate "BOE FT8201 1200x1920 video mode DSI panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  BOE 10.1" 1200x1920 video mode DSI panel with FocalTech FT8201,
+	  found in the Lenovo Yoga Smart Tab (YT-X705).
+
 endmenu

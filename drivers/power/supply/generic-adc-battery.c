@@ -19,6 +19,8 @@
 #include <linux/iio/types.h>
 #include <linux/of.h>
 #include <linux/devm-helpers.h>
+#include <linux/property.h>
+#include <linux/minmax.h>
 
 #define JITTER_DEFAULT 10 /* hope 10ms is enough */
 
@@ -48,6 +50,11 @@ struct gab {
 	struct delayed_work bat_work;
 	int status;
 	struct gpio_desc *charge_finished;
+	struct iio_channel *chg_channel;
+	struct power_supply_battery_info *info;
+	bool micro_units;
+	u32 chg_offset_uv;
+	int ticks;
 };
 
 static struct gab *to_generic_bat(struct power_supply *psy)
@@ -93,9 +100,45 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
 	if (ret < 0)
 		dev_err(&adc_bat->psy->dev, "read channel error: %d\n", ret);
 	else
-		*result *= 1000;
+		if (!adc_bat->micro_units)
+			*result *= 1000;
 
 	return ret;
+}
+
+static bool gab_charger_present(struct gab *adc_bat)
+{
+	int val;
+
+	if (iio_read_channel_processed(adc_bat->chg_channel, &val) < 0)
+		return false;
+	return adc_bat->micro_units ? val > 4000000 : val > 4000;
+}
+
+static int gab_get_capacity(struct gab *adc_bat, int *cap)
+{
+	int uv, ret;
+
+	if (!adc_bat->info || !adc_bat->channel[GAB_VOLTAGE])
+		return -ENODATA;
+	ret = gab_read_channel(adc_bat, GAB_VOLTAGE, &uv);
+	if (ret < 0)
+		return ret;
+	if (adc_bat->chg_offset_uv && adc_bat->chg_channel &&
+	    gab_charger_present(adc_bat)) {
+		int vmax = adc_bat->info->voltage_max_design_uv;
+		int off = adc_bat->chg_offset_uv;
+
+		/* charge current tapers off near full: shrink the offset */
+		if (vmax > 0 && uv > vmax - 50000)
+			off = off * (vmax - min(uv, vmax)) / 50000;
+		uv -= off;
+	}
+	ret = power_supply_batinfo_ocv2cap(adc_bat->info, uv, 25);
+	if (ret < 0)
+		return ret;
+	*cap = clamp(ret, 0, 100);
+	return 0;
 }
 
 static int gab_get_property(struct power_supply *psy,
@@ -115,6 +158,8 @@ static int gab_get_property(struct power_supply *psy,
 		return gab_read_channel(adc_bat, GAB_POWER, &val->intval);
 	case POWER_SUPPLY_PROP_TEMP:
 		return gab_read_channel(adc_bat, GAB_TEMP, &val->intval);
+	case POWER_SUPPLY_PROP_CAPACITY:
+		return gab_get_capacity(adc_bat, &val->intval);
 	default:
 		return -EINVAL;
 	}
@@ -130,15 +175,21 @@ static void gab_work(struct work_struct *work)
 	adc_bat = container_of(delayed_work, struct gab, bat_work);
 	status = adc_bat->status;
 
-	if (!power_supply_am_i_supplied(adc_bat->psy))
+	if (adc_bat->chg_channel ? !gab_charger_present(adc_bat) :
+	    !power_supply_am_i_supplied(adc_bat->psy))
 		adc_bat->status =  POWER_SUPPLY_STATUS_DISCHARGING;
 	else if (gab_charge_finished(adc_bat))
 		adc_bat->status = POWER_SUPPLY_STATUS_NOT_CHARGING;
 	else
 		adc_bat->status = POWER_SUPPLY_STATUS_CHARGING;
 
-	if (status != adc_bat->status)
+	if (status != adc_bat->status || ++adc_bat->ticks >= 6) {
+		adc_bat->ticks = 0;
 		power_supply_changed(adc_bat->psy);
+	}
+
+	if (adc_bat->chg_channel)
+		schedule_delayed_work(&adc_bat->bat_work, msecs_to_jiffies(10000));
 }
 
 static irqreturn_t gab_charged(int irq, void *dev_id)
@@ -183,13 +234,24 @@ static int gab_probe(struct platform_device *pdev)
 	 */
 	properties = devm_kcalloc(&pdev->dev,
 				  ARRAY_SIZE(gab_props) +
-				  ARRAY_SIZE(gab_chan_name),
+				  ARRAY_SIZE(gab_chan_name) + 1,
 				  sizeof(*properties),
 				  GFP_KERNEL);
 	if (!properties)
 		return -ENOMEM;
 
 	memcpy(properties, gab_props, sizeof(gab_props));
+
+	adc_bat->micro_units = device_property_read_bool(&pdev->dev, "adc-battery,micro-units");
+	device_property_read_u32(&pdev->dev, "adc-battery,charging-offset-microvolt",
+				 &adc_bat->chg_offset_uv);
+	adc_bat->chg_channel = devm_iio_channel_get(&pdev->dev, "charger-voltage");
+	if (IS_ERR(adc_bat->chg_channel)) {
+		ret = PTR_ERR(adc_bat->chg_channel);
+		if (ret != -ENODEV && ret != -ENOENT && ret != -ENODATA && ret != -EINVAL)
+			return dev_err_probe(&pdev->dev, ret, "Failed to get charger ADC channel\n");
+		adc_bat->chg_channel = NULL;
+	}
 
 	/*
 	 * getting channel from iio and copying the battery properties
@@ -226,12 +288,23 @@ static int gab_probe(struct platform_device *pdev)
 	 * as come channels may be not be supported by the device.So
 	 * we need to take care of that.
 	 */
+	if (of_property_present(pdev->dev.of_node, "monitored-battery"))
+		properties[index++] = POWER_SUPPLY_PROP_CAPACITY;
+
 	psy_desc->properties = properties;
 	psy_desc->num_properties = index;
 
 	adc_bat->psy = devm_power_supply_register(&pdev->dev, psy_desc, &psy_cfg);
 	if (IS_ERR(adc_bat->psy))
 		return dev_err_probe(&pdev->dev, PTR_ERR(adc_bat->psy), "Failed to register power-supply device\n");
+
+	if (of_property_present(pdev->dev.of_node, "monitored-battery")) {
+		ret = power_supply_get_battery_info(adc_bat->psy, &adc_bat->info);
+		if (ret) {
+			dev_warn(&pdev->dev, "no battery info: %d\n", ret);
+			adc_bat->info = NULL;
+		}
+	}
 
 	ret = devm_delayed_work_autocancel(&pdev->dev, &adc_bat->bat_work, gab_work);
 	if (ret)
