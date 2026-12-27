@@ -304,7 +304,9 @@ static void wcn36xx_smd_set_sta_vht_params(struct wcn36xx *wcn,
 		} else {
 			sta_params->vht_tx_mu_beamformee_capable = 0;
 		}
-		sta_params->vht_tx_channel_width_set = 0;
+		/* 1: the peer may be sent 80 MHz VHT frames */
+		sta_params->vht_tx_channel_width_set =
+			sta->deflink.bandwidth >= IEEE80211_STA_RX_BW_80;
 	}
 }
 
