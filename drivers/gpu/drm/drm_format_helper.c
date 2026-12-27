@@ -13,6 +13,7 @@
 #include <linux/iosys-map.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/unaligned.h>
 
 #include <drm/drm_device.h>
 #include <drm/drm_format_helper.h>
@@ -835,7 +836,42 @@ EXPORT_SYMBOL(drm_fb_xrgb8888_to_bgr888);
 
 static void drm_fb_xrgb8888_to_argb8888_line(void *dbuf, const void *sbuf, unsigned int pixels)
 {
-	drm_fb_xfrm_line_32to32(dbuf, sbuf, pixels, drm_pixel_xrgb8888_to_argb8888);
+	const u64 alpha = cpu_to_le64(0xff000000ff000000ull);
+	unsigned int head = min(pixels, (unsigned int)(-(unsigned long)dbuf & 63) / 4);
+	const u64 *sbuf64;
+	u64 *dbuf64;
+
+	/*
+	 * Only the alpha bits change, so convert 16 pixels at a time. The
+	 * destination is often write-combined memory: full, aligned 64-byte
+	 * blocks reach it as single bursts.
+	 */
+	drm_fb_xfrm_line_32to32(dbuf, sbuf, head, drm_pixel_xrgb8888_to_argb8888);
+	dbuf64 = dbuf + head * 4;
+	sbuf64 = sbuf + head * 4;
+	pixels -= head;
+
+	for (; pixels >= 16; pixels -= 16, dbuf64 += 8, sbuf64 += 8) {
+		u64 a = get_unaligned(sbuf64) | alpha;
+		u64 b = get_unaligned(sbuf64 + 1) | alpha;
+		u64 c = get_unaligned(sbuf64 + 2) | alpha;
+		u64 d = get_unaligned(sbuf64 + 3) | alpha;
+		u64 e = get_unaligned(sbuf64 + 4) | alpha;
+		u64 f = get_unaligned(sbuf64 + 5) | alpha;
+		u64 g = get_unaligned(sbuf64 + 6) | alpha;
+		u64 h = get_unaligned(sbuf64 + 7) | alpha;
+
+		dbuf64[0] = a;
+		dbuf64[1] = b;
+		dbuf64[2] = c;
+		dbuf64[3] = d;
+		dbuf64[4] = e;
+		dbuf64[5] = f;
+		dbuf64[6] = g;
+		dbuf64[7] = h;
+	}
+
+	drm_fb_xfrm_line_32to32(dbuf64, sbuf64, pixels, drm_pixel_xrgb8888_to_argb8888);
 }
 
 /**
