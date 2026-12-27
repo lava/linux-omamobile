@@ -175,21 +175,23 @@ static const struct drm_panel_funcs boe_ft8201_1200p_panel_funcs = {
 };
 
 /*
- * The stock DT sends the brightness in LP mode
- * (qcom,mdss-dsi-bl-dcs-command-state = "dsi_lp_mode"). An HS-mode DCS
- * write in the middle of the video stream breaks the 12nm link (HS TX
- * timeout + FIFO error) and the panel goes dark. DCS reads need a bus
- * turnaround, which is unreliable on the 12nm PHY and returns garbage, so
- * there is no get_brightness.
+ * The brightness (a DCS long write) only takes effect when sent in HS
+ * mode on this panel; in LP mode the backlight stays off. It used to break
+ * the link only because the command landed in active video, which the
+ * host now avoids. DCS reads need a bus turnaround, which is unreliable on
+ * the 12nm PHY and returns garbage, so there is no get_brightness.
  */
 static int boe_ft8201_1200p_bl_update_status(struct backlight_device *bl)
 {
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
+	int ret;
 
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
-	return mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	return ret < 0 ? ret : 0;
 }
 
 static const struct backlight_ops boe_ft8201_1200p_bl_ops = {
