@@ -175,23 +175,31 @@ static const struct drm_panel_funcs boe_ft8201_1200p_panel_funcs = {
 };
 
 /*
- * The brightness (a DCS long write) only takes effect when sent in HS
- * mode on this panel; in LP mode the backlight stays off. It used to break
- * the link only because the command landed in active video, which the
- * host now avoids. DCS reads need a bus turnaround, which is unreliable on
- * the 12nm PHY and returns garbage, so there is no get_brightness.
+ * This panel ignores the standard DCS brightness command (0x51). The
+ * backlight PWM duty is a 16-bit value in the vendor register 0x90 of
+ * command page 0x23 (the init sequence writes 0 there, which is why the
+ * backlight fades out right after it). The panel closes the command page
+ * on its own after a while, so it is reopened for every update and closed
+ * again afterwards, like the init sequence does. Sent in LP mode, as the
+ * stock driver does. DCS reads need a bus turnaround, which is unreliable
+ * on the 12nm PHY, so there is no get_brightness.
  */
 static int boe_ft8201_1200p_bl_update_status(struct backlight_device *bl)
 {
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
 	u16 brightness = backlight_get_brightness(bl);
-	int ret;
+	/* scale 0..4095 to the full 16-bit range */
+	u16 duty = (brightness << 4) | (brightness >> 8);
+	u8 duty_cmd[] = { 0x90, duty >> 8, duty & 0xff };
 
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
-	return ret < 0 ? ret : 0;
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x50, 0x5a, 0x23);
+	mipi_dsi_generic_write_multi(&dsi_ctx, duty_cmd, sizeof(duty_cmd));
+	boe_generic_long_write(&dsi_ctx, (const u8[]){ 0x50, 0x00 }, 2);
+
+	return dsi_ctx.accum_err;
 }
 
 static const struct backlight_ops boe_ft8201_1200p_bl_ops = {
