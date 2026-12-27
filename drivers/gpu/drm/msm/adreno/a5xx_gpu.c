@@ -647,10 +647,10 @@ static int a5xx_zap_shader_resume(struct msm_gpu *gpu)
 	int ret;
 
 	/*
-	 * Adreno 506 have CPZ Retention feature and doesn't require
+	 * Adreno 505 and 506 have CPZ Retention feature and don't require
 	 * to resume zap shader
 	 */
-	if (adreno_is_a506(adreno_gpu))
+	if (adreno_is_a505(adreno_gpu) || adreno_is_a506(adreno_gpu))
 		return 0;
 
 	ret = qcom_scm_set_remote_state(SCM_GPU_ZAP_SHADER_RESUME, GPU_PAS_ID);
