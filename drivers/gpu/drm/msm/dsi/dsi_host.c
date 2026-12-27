@@ -1232,9 +1232,27 @@ static void dsi_wait4video_eng_busy(struct msm_dsi_host *msm_host)
 		return;
 
 	if (msm_host->power_on && msm_host->enabled) {
+		const struct drm_display_mode *mode = msm_host->mode;
+		unsigned int sleep_us = 2000;
+
 		dsi_wait4video_done(msm_host);
-		/* delay 4 ms to skip BLLP */
-		usleep_range(2000, 4000);
+
+		/*
+		 * Skip the vsync pulse + back porch like downstream does, but no
+		 * more: a fixed 2-4 ms overshoots the whole vertical blanking of
+		 * panels with short blanking (1200x1920: ~1.5 ms), the command
+		 * then lands in active video and breaks the HS link (seen on the
+		 * 12nm PHY as lane FIFO overflows and a dark panel).
+		 */
+		if (mode && mode->vtotal && drm_mode_vrefresh(mode)) {
+			unsigned int v_blank = mode->vtotal - mode->vsync_start;
+
+			/* downstream rounds this up to whole milliseconds */
+			sleep_us = 1000 * DIV_ROUND_UP(v_blank * 1000,
+						       mode->vtotal *
+						       drm_mode_vrefresh(mode));
+		}
+		usleep_range(sleep_us, sleep_us + 100);
 	}
 }
 
