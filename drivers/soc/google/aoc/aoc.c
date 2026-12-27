@@ -179,7 +179,7 @@ static bool write_reset_trampoline(const struct firmware *fw);
 static bool configure_dmic_regulator(struct aoc_prvdata *prvdata, bool enable);
 static bool configure_sensor_regulator(struct aoc_prvdata *prvdata, bool enable);
 
-static void aoc_take_offline(struct aoc_prvdata *prvdata);
+static void aoc_take_offline(struct aoc_prvdata *prvdata, bool shutdown);
 
 static void aoc_process_services(struct aoc_prvdata *prvdata, int offset);
 
@@ -1740,7 +1740,12 @@ void reset_sensor_power(struct aoc_prvdata *prvdata, bool is_init)
 	}
 }
 
-static void aoc_take_offline(struct aoc_prvdata *prvdata)
+/*
+ * Removing the services waits until userspace has closed its streams. At
+ * shutdown it may still be running and never do so, so stop the AoC and leave
+ * the service devices, which open files and streams point to, registered.
+ */
+static void aoc_take_offline(struct aoc_prvdata *prvdata, bool shutdown)
 {
 	int rc;
 
@@ -1754,12 +1759,16 @@ static void aoc_take_offline(struct aoc_prvdata *prvdata)
 			bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_wakeup_queues);
 		}
 
-		bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_remove_device);
+		/* Marks every service dead: reads and writes return -ENODEV */
+		if (shutdown)
+			bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_wakeup_queues);
+		else
+			bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_remove_device);
 
 		if (aoc_control)
 			aoc_control->magic = 0;
 
-		if (prvdata->services) {
+		if (!shutdown && prvdata->services) {
 			devm_kfree(prvdata->dev, prvdata->services);
 			prvdata->services = NULL;
 			prvdata->total_services = 0;
@@ -2135,7 +2144,7 @@ err_coredump:
 	cancel_work_sync(&prvdata->online_work);
 
 	mutex_lock(&aoc_service_lock);
-	aoc_take_offline(prvdata);
+	aoc_take_offline(prvdata, false);
 	restart_rc = aoc_watchdog_restart(prvdata, &aoc_module_params);
 	if (restart_rc == AOC_RESTART_DISABLED_RC) {
 		dev_info(prvdata->dev, "aoc subsystem restart is disabled\n");
@@ -2403,7 +2412,7 @@ static void aoc_cleanup_resources(struct platform_device *pdev)
 	pr_notice("cleaning up resources\n");
 
 	if (prvdata) {
-		aoc_take_offline(prvdata);
+		aoc_take_offline(prvdata, false);
 		free_mailbox_channels(prvdata);
 
 		aoc_clear_iommu(prvdata);
@@ -3027,7 +3036,7 @@ static void aoc_platform_shutdown(struct platform_device *pdev)
 	struct aoc_prvdata *prvdata = platform_get_drvdata(pdev);
 
 	configure_crash_interrupts(prvdata, false);
-	aoc_take_offline(prvdata);
+	aoc_take_offline(prvdata, true);
 }
 
 /* Module methods */
