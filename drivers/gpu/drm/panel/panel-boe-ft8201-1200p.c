@@ -20,6 +20,7 @@ struct boe_ft8201_1200p {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset_gpio;
+	enum drm_panel_orientation orientation;
 };
 
 static inline
@@ -182,13 +183,27 @@ static int boe_ft8201_1200p_get_modes(struct drm_panel *panel,
 	drm_edid_connector_update(connector, drm_edid);
 	drm_edid_free(drm_edid);
 
+	/*
+	 * TODO: Remove once all drm drivers call
+	 * drm_connector_set_orientation_from_panel()
+	 */
+	drm_connector_set_panel_orientation(connector,
+		to_boe_ft8201_1200p(panel)->orientation);
+
 	return drm_connector_helper_get_modes_fixed(connector, &boe_ft8201_1200p_mode);
+}
+
+static enum drm_panel_orientation
+boe_ft8201_1200p_get_orientation(struct drm_panel *panel)
+{
+	return to_boe_ft8201_1200p(panel)->orientation;
 }
 
 static const struct drm_panel_funcs boe_ft8201_1200p_panel_funcs = {
 	.prepare = boe_ft8201_1200p_prepare,
 	.unprepare = boe_ft8201_1200p_unprepare,
 	.get_modes = boe_ft8201_1200p_get_modes,
+	.get_orientation = boe_ft8201_1200p_get_orientation,
 };
 
 /*
@@ -258,6 +273,10 @@ static int boe_ft8201_1200p_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");
+
+	ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to get orientation\n");
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);
