@@ -442,10 +442,19 @@ static int dsi_pll_12nm_vco_prepare(struct clk_hw *hw)
 				goto enable_gp;
 			dev_warn(dev, "DSI PLL relock failed, reprogramming\n");
 		}
-		writel(BIT(0) | BIT(3), base + SYS_CTRL);
-		wmb();
-		udelay(10);
 	}
+
+	/*
+	 * Always start from the PHY shutdown state (SYS_CTRL = 0x09), like the
+	 * bootloader does ("Shutdown PHY initially") before programming the
+	 * PLL. Starting the PLL straight from the post-reset value (0x00)
+	 * skips the HS driver slew-rate calibration: the DDL results stay at
+	 * 0x3f/0x00/0x40 instead of ~0x3c/0x5e/0x7e, the HS signal is bad and
+	 * the panel shows nothing but occasional garbage.
+	 */
+	writel(BIT(0) | BIT(3), base + SYS_CTRL);
+	wmb();
+	udelay(10);
 
 	pll_12nm_commit(pll, &p);
 
@@ -816,6 +825,12 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 	phy->timing.shared_timings.clk_pre_inc_by_2 = false;
 	/* the bootloader / downstream driver run with this bit set */
 	phy->timing.shared_timings.last_line_interleave = true;
+
+	/* Shutdown PHY initially (bootloader sequence), unless the PLL runs */
+	if (!phy->pll_on) {
+		writel(BIT(0) | BIT(3), base + SYS_CTRL);
+		wmb();
+	}
 
 	writel(BIT(0), base + CTRL0);	/* CFG_CLK_EN */
 
