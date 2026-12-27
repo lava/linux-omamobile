@@ -485,3 +485,19 @@
 &gpu {
 	status = "okay";
 };
+
+/ {
+	reserved-memory {
+		zap_shader_region: memory@85a00000 {
+			reg = <0x0 0x85a00000 0x0 0x10000>;
+			no-map;
+		};
+	};
+};
+
+&gpu {
+	zap-shader {
+		memory-region = <&zap_shader_region>;
+		firmware-name = "qcom/sdm439/lenovo/yt-x705x/a506_zap.mdt";
+	};
+};
