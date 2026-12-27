@@ -563,17 +563,26 @@ static const struct clk_ops clk_ops_dsi_pll_12nm_post_div = {
 /*
  * Pixel clock: gp_div mux (/2^n) followed by the (divhf + 1) divider.
  * Does not touch the VCO rate, that one is set up by the byte clock.
+ *
+ * The bootloader programs gp_div equal to the post divider (e.g. VCO 1.98 GHz,
+ * gp /4, pixel /3), so the (divhf + 1) divider never sees the raw VCO clock.
+ * Do the same.
  */
-static void pll_12nm_pixel_calc(unsigned long parent_rate, unsigned long rate,
+static void pll_12nm_pixel_calc(struct dsi_pll_12nm *pll,
+				unsigned long parent_rate, unsigned long rate,
 				u32 *gp_sel, u32 *divhf)
 {
 	unsigned long div;
-	u32 sel = 0;
+	u32 sel = pll->post_div_sel;
 
-	div = DIV_ROUND_CLOSEST(parent_rate, rate);
+	div = DIV_ROUND_CLOSEST(parent_rate >> sel, rate);
+	while (div < 1 && sel > 0) {
+		sel--;
+		div = DIV_ROUND_CLOSEST(parent_rate >> sel, rate);
+	}
 	while (div > 128 && sel < 5) {
 		sel++;
-		div = DIV_ROUND_CLOSEST(parent_rate, rate << sel);
+		div = DIV_ROUND_CLOSEST(parent_rate >> sel, rate);
 	}
 	div = clamp_t(unsigned long, div, 1, 128);
 
@@ -592,13 +601,14 @@ static unsigned long dsi_pll_12nm_pixel_recalc_rate(struct clk_hw *hw,
 static int dsi_pll_12nm_pixel_determine_rate(struct clk_hw *hw,
 					     struct clk_rate_request *req)
 {
+	struct dsi_pll_12nm *pll = pixel_to_pll(hw);
 	unsigned long parent_rate = req->best_parent_rate;
 	u32 sel, divhf;
 
 	if (!req->rate || !parent_rate)
 		return -EINVAL;
 
-	pll_12nm_pixel_calc(parent_rate, req->rate, &sel, &divhf);
+	pll_12nm_pixel_calc(pll, parent_rate, req->rate, &sel, &divhf);
 	req->rate = (parent_rate >> sel) / (divhf + 1);
 
 	return 0;
@@ -612,7 +622,7 @@ static int dsi_pll_12nm_pixel_set_rate(struct clk_hw *hw, unsigned long rate,
 	if (!rate)
 		return -EINVAL;
 
-	pll_12nm_pixel_calc(parent_rate, rate, &pll->gp_div_sel,
+	pll_12nm_pixel_calc(pll, parent_rate, rate, &pll->gp_div_sel,
 			    &pll->pixel_divhf);
 	return 0;
 }
@@ -730,8 +740,13 @@ static int dsi_pll_12nm_init(struct msm_dsi_phy *phy)
 	if (ret && ret != -EINVAL)
 		dev_warn(dev, "bad qcom,phy-timings-12nm, using defaults\n");
 
-	pll->clk_pre = 0x27;
-	pll->clk_post = 0x12;
+	/*
+	 * Neither the bootloader nor the downstream kernel program
+	 * DSI_CLKOUT_TIMING_CTRL for the 12nm PHY (it stays 0); the clock lane
+	 * timing is handled by the PHY itself. Keep it at 0 by default.
+	 */
+	pll->clk_pre = 0;
+	pll->clk_post = 0;
 	of_property_read_u32(dev->of_node, "qcom,phy-clk-pre", &pll->clk_pre);
 	of_property_read_u32(dev->of_node, "qcom,phy-clk-post", &pll->clk_post);
 
@@ -781,10 +796,7 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 		return -EINVAL;
 	}
 
-	/*
-	 * The generic calculation gives t_clk_post = 2 here, which is far too
-	 * short. Use the values from the stock panel DT instead.
-	 */
+	/* See dsi_pll_12nm_init(): CLKOUT_TIMING_CTRL stays 0 on 12nm */
 	phy->timing.shared_timings.clk_pre = pll->clk_pre;
 	phy->timing.shared_timings.clk_post = pll->clk_post;
 	phy->timing.shared_timings.clk_pre_inc_by_2 = false;
