@@ -8,11 +8,22 @@
 #include <linux/mod_devicetable.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/moduleparam.h>
 
 #include <drm/drm_mipi_dsi.h>
+#include <video/mipi_display.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
+
+/*
+ * Debug knob: keep the panel exactly as the bootloader left it (no reset,
+ * no init sequence). Lets us tell a broken init sequence from a broken
+ * HS video link.
+ */
+static bool skip_init;
+module_param(skip_init, bool, 0444);
+MODULE_PARM_DESC(skip_init, "Do not reset/init the panel, keep bootloader state");
 
 struct boe_ft8201_1200p {
 	struct drm_panel panel;
@@ -36,6 +47,31 @@ static void boe_ft8201_1200p_reset(struct boe_ft8201_1200p *ctx)
 	msleep(35);
 }
 
+/* The stock DT sends "50 00" as a generic long write (0x29), keep that */
+static void boe_generic_long_write(struct mipi_dsi_multi_context *dsi_ctx,
+				   const u8 *data, size_t len)
+{
+	struct mipi_dsi_device *dsi = dsi_ctx->dsi;
+	struct mipi_dsi_msg msg = {
+		.channel = dsi->channel,
+		.type = MIPI_DSI_GENERIC_LONG_WRITE,
+		.tx_buf = data,
+		.tx_len = len,
+		.flags = (dsi->mode_flags & MIPI_DSI_MODE_LPM) ?
+			 MIPI_DSI_MSG_USE_LPM : 0,
+	};
+	ssize_t ret;
+
+	if (dsi_ctx->accum_err)
+		return;
+
+	ret = dsi->host->ops->transfer(dsi->host, &msg);
+	if (ret < 0) {
+		dev_err(&dsi->dev, "generic long write failed: %zd\n", ret);
+		dsi_ctx->accum_err = ret;
+	}
+}
+
 static int boe_ft8201_1200p_on(struct boe_ft8201_1200p *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
@@ -49,7 +85,7 @@ static int boe_ft8201_1200p_on(struct boe_ft8201_1200p *ctx)
 	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x94, 0x24, 0x01);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x29, 0x00);
 	mipi_dsi_usleep_range(&dsi_ctx, 10000, 11000);
-	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0x50, 0x00);
+	boe_generic_long_write(&dsi_ctx, (const u8[]){ 0x50, 0x00 }, 2);
 
 	return dsi_ctx.accum_err;
 }
@@ -74,6 +110,11 @@ static int boe_ft8201_1200p_prepare(struct drm_panel *panel)
 	struct device *dev = &ctx->dsi->dev;
 	int ret;
 
+	if (skip_init) {
+		dev_info(dev, "skip_init: keeping bootloader panel state\n");
+		return 0;
+	}
+
 	boe_ft8201_1200p_reset(ctx);
 
 	ret = boe_ft8201_1200p_on(ctx);
@@ -83,6 +124,7 @@ static int boe_ft8201_1200p_prepare(struct drm_panel *panel)
 		return ret;
 	}
 
+	dev_info(dev, "panel init sequence sent\n");
 	return 0;
 }
 
@@ -137,12 +179,10 @@ static int boe_ft8201_1200p_bl_update_status(struct backlight_device *bl)
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
-	if (ret < 0)
-		return ret;
 
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 // TODO: Check if /sys/class/backlight/.../actual_brightness actually returns
@@ -156,12 +196,10 @@ static int boe_ft8201_1200p_bl_get_brightness(struct backlight_device *bl)
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	ret = mipi_dsi_dcs_get_display_brightness_large(dsi, &brightness);
-	if (ret < 0)
-		return ret;
 
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
-	return brightness;
+	return ret < 0 ? ret : brightness;
 }
 
 static const struct backlight_ops boe_ft8201_1200p_bl_ops = {
@@ -200,7 +238,8 @@ static int boe_ft8201_1200p_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
-	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+	ctx->reset_gpio = devm_gpiod_get(dev, "reset",
+					 skip_init ? GPIOD_ASIS : GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");

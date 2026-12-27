@@ -119,6 +119,7 @@ struct dsi_pll_12nm {
 	u32 pixel_divhf;		/* pixel div = divhf + 1, 0..127 */
 
 	u8 timings[NUM_TIMINGS];
+	u32 clk_pre, clk_post;
 };
 
 #define to_pll_12nm(x)		container_of(x, struct dsi_pll_12nm, clk_hw)
@@ -729,6 +730,11 @@ static int dsi_pll_12nm_init(struct msm_dsi_phy *phy)
 	if (ret && ret != -EINVAL)
 		dev_warn(dev, "bad qcom,phy-timings-12nm, using defaults\n");
 
+	pll->clk_pre = 0x27;
+	pll->clk_post = 0x12;
+	of_property_read_u32(dev->of_node, "qcom,phy-clk-pre", &pll->clk_pre);
+	of_property_read_u32(dev->of_node, "qcom,phy-clk-post", &pll->clk_post);
+
 	pll_12nm_read_hw_dividers(pll);
 
 	ret = pll_12nm_register(pll, phy->provided_clocks->hws);
@@ -774,6 +780,14 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 			      "%s: D-PHY timing calculation failed\n", __func__);
 		return -EINVAL;
 	}
+
+	/*
+	 * The generic calculation gives t_clk_post = 2 here, which is far too
+	 * short. Use the values from the stock panel DT instead.
+	 */
+	phy->timing.shared_timings.clk_pre = pll->clk_pre;
+	phy->timing.shared_timings.clk_post = pll->clk_post;
+	phy->timing.shared_timings.clk_pre_inc_by_2 = false;
 
 	writel(BIT(0), base + CTRL0);	/* CFG_CLK_EN */
 
