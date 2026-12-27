@@ -2,6 +2,8 @@
 
 #include <linux/aperture.h>
 #include <linux/clk.h>
+#include <linux/dma-map-ops.h>
+#include <linux/dma-mapping.h>
 #include <linux/minmax.h>
 #include <linux/of_address.h>
 #include <linux/of_clk.h>
@@ -574,8 +576,53 @@ static const u64 simpledrm_primary_plane_format_modifiers[] = {
 	DRM_SYSFB_PLANE_FORMAT_MODIFIERS,
 };
 
+/*
+ * The kernel maps native buffers cached, see simpledrm_gem_create_object().
+ * Take the DMA mapping here, where it may fail; the CPU caches are only
+ * invalidated in atomic_update, once the fences of the renderer signalled.
+ */
+static int simpledrm_plane_begin_fb_access(struct drm_plane *plane,
+					   struct drm_plane_state *plane_state)
+{
+	struct drm_framebuffer *fb = plane_state->fb;
+	struct drm_gem_object *obj = fb ? drm_gem_fb_get_obj(fb, 0) : NULL;
+
+	if (obj && !drm_gem_is_imported(obj)) {
+		struct sg_table *sgt;
+
+		sgt = drm_gem_shmem_get_pages_sgt(to_drm_gem_shmem_obj(obj));
+		if (IS_ERR(sgt))
+			return PTR_ERR(sgt);
+	}
+
+	return drm_sysfb_plane_helper_begin_fb_access(plane, plane_state);
+}
+
+static void simpledrm_plane_atomic_update(struct drm_plane *plane,
+					  struct drm_atomic_commit *state)
+{
+	struct drm_plane_state *plane_state = drm_atomic_get_new_plane_state(state, plane);
+	struct drm_framebuffer *fb = plane_state->fb;
+	struct drm_gem_object *obj = fb ? drm_gem_fb_get_obj(fb, 0) : NULL;
+
+	if (obj && !drm_gem_is_imported(obj)) {
+		struct sg_table *sgt = to_drm_gem_shmem_obj(obj)->sgt;
+
+		/* Write back what fbdev drew before invalidating */
+		dma_sync_sgtable_for_device(plane->dev->dev, sgt, DMA_BIDIRECTIONAL);
+		dma_sync_sgtable_for_cpu(plane->dev->dev, sgt, DMA_BIDIRECTIONAL);
+	}
+
+	drm_sysfb_plane_helper_atomic_update(plane, state);
+}
+
 static const struct drm_plane_helper_funcs simpledrm_primary_plane_helper_funcs = {
-	DRM_SYSFB_PLANE_HELPER_FUNCS,
+	.begin_fb_access = simpledrm_plane_begin_fb_access,
+	.end_fb_access = drm_gem_end_shadow_fb_access,
+	.atomic_check = drm_sysfb_plane_helper_atomic_check,
+	.atomic_update = simpledrm_plane_atomic_update,
+	.atomic_disable = drm_sysfb_plane_helper_atomic_disable,
+	.get_scanout_buffer = drm_sysfb_plane_helper_get_scanout_buffer,
 };
 
 static const struct drm_plane_funcs simpledrm_primary_plane_funcs = {
@@ -890,10 +937,36 @@ DEFINE_DRM_GEM_FOPS(simpledrm_fops);
 /*
  * Scanout buffers may be rendered by a GPU that is not cache-coherent, for
  * example through Mesa's kmsro, which allocates them here as dumb buffers.
- * The damage blit reads them with the CPU but cannot invalidate the CPU
- * caches for native buffers, so map them write-combined: otherwise the
- * blit copies stale cache lines, which show up as short dashes on screen.
+ * Userspace maps them write-combined, so that it leaves nothing in the CPU
+ * caches. Reading a whole screen through such a mapping, as the damage blit
+ * did, can take tens of milliseconds, so the kernel's mapping is cached, and
+ * simpledrm_plane_atomic_update() writes back and invalidates the CPU caches
+ * before each blit. Where devices are cache-coherent, all mappings are cached
+ * and the maintenance does nothing.
  */
+static int simpledrm_gem_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
+{
+	int ret;
+
+	ret = drm_gem_shmem_object_mmap(obj, vma);
+	if (!ret && !drm_gem_is_imported(obj) && !dev_is_dma_coherent(obj->dev->dev))
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+
+	return ret;
+}
+
+static const struct drm_gem_object_funcs simpledrm_gem_funcs = {
+	.free = drm_gem_shmem_object_free,
+	.print_info = drm_gem_shmem_object_print_info,
+	.pin = drm_gem_shmem_object_pin,
+	.unpin = drm_gem_shmem_object_unpin,
+	.get_sg_table = drm_gem_shmem_object_get_sg_table,
+	.vmap = drm_gem_shmem_object_vmap,
+	.vunmap = drm_gem_shmem_object_vunmap,
+	.mmap = simpledrm_gem_mmap,
+	.vm_ops = &drm_gem_shmem_vm_ops,
+};
+
 static struct drm_gem_object *simpledrm_gem_create_object(struct drm_device *dev,
 							   size_t size)
 {
@@ -902,7 +975,7 @@ static struct drm_gem_object *simpledrm_gem_create_object(struct drm_device *dev
 	shmem = kzalloc_obj(*shmem);
 	if (!shmem)
 		return ERR_PTR(-ENOMEM);
-	shmem->map_wc = true;
+	shmem->base.funcs = &simpledrm_gem_funcs;
 
 	return &shmem->base;
 }
@@ -947,6 +1020,11 @@ static int simpledrm_probe(struct platform_device *pdev)
 	struct drm_sysfb_device *sysfb;
 	struct drm_device *dev;
 	int ret;
+
+	/* Only for cache maintenance; the framebuffer itself does no DMA. */
+	ret = dma_coerce_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+	if (ret)
+		return ret;
 
 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
 	if (IS_ERR(sdev))
