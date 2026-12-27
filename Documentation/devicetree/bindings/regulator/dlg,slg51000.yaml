@@ -25,6 +25,11 @@ properties:
     description:
       GPIO for chip select
 
+  vdd-supply:
+    description:
+      The chip's own supply, needed before it answers on I2C. Only for
+      boards that switch it.
+
   vin3-supply:
     description:
       Input supply for ldo3, required if regulator is enabled
