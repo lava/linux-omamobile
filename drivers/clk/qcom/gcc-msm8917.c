@@ -136,16 +136,26 @@ static struct clk_alpha_pll gpll3_early = {
 	},
 };
 
+/*
+ * gpll3_early_config sets the GPLL3 post divider to 2, and downstream
+ * always runs GPLL3 that way ("fuse implementation for post divider ...
+ * stick to divide by 2"). Keep it fixed: with the generic read-write ops
+ * and no width the divider was rewritten to 1 on the first rate change,
+ * the VCO was clamped to its 700 MHz minimum and the GPU ran at 700 MHz,
+ * above its maximum and without the matching voltage. Read-only ops make
+ * the framework run the VCO at twice the requested GPU rate instead.
+ */
 static struct clk_alpha_pll_postdiv gpll3 = {
 	.offset = 0x22000,
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_DEFAULT],
+	.width = 4,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "gpll3",
 		.parent_hws = (const struct clk_hw*[]){
 			&gpll3_early.clkr.hw,
 		},
 		.num_parents = 1,
-		.ops = &clk_alpha_pll_postdiv_ops,
+		.ops = &clk_alpha_pll_postdiv_ro_ops,
 		.flags = CLK_SET_RATE_PARENT,
 	},
 };
