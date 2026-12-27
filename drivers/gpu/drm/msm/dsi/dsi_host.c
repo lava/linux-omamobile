@@ -2527,13 +2527,14 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 
 	dsi_timing_setup(msm_host, is_bonded_dsi);
 	dsi_sw_reset(msm_host);
+	dsi_ctrl_enable(msm_host, phy_shared_timings, phy);
 	/*
-	 * Some PHYs (12nm) need to (re)start their PLL with the controller
-	 * clocks running; reset the controller again afterwards.
+	 * The 12nm PHY calibrates its HS drivers only for lanes the controller
+	 * has enabled: (re)start its PLL now that DSI_CTRL has the clock and
+	 * data lanes on, then reset the controller to flush the lane FIFOs.
 	 */
 	if (msm_dsi_phy_link_clk_on(phy))
 		dsi_sw_reset(msm_host);
-	dsi_ctrl_enable(msm_host, phy_shared_timings, phy);
 
 	msm_host->power_on = true;
 	mutex_unlock(&msm_host->dev_mutex);

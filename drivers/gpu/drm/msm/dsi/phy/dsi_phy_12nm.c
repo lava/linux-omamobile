@@ -903,14 +903,16 @@ static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 		return;
 
 	/*
-	 * The HS driver slew-rate calibration only completes when the PLL is
-	 * restarted after it has been running stably for a while; a restart
-	 * right after the first lock leaves it stuck at 3f/00/40 and the panel
-	 * black. Let the PLL run, restart it and check the result; retry a
-	 * few times, like downstream tries several enable sequences.
+	 * The HS driver slew-rate calibration only runs for lanes the DSI
+	 * controller has enabled (DSI_CTRL clock/data lane bits). At
+	 * clk_prepare time they are still off and the calibration is stuck at
+	 * 3f/00/40 with a black panel; the host calls us again once the lanes
+	 * are on. Restart the PLL, verify the calibration and retry a few
+	 * times, like downstream tries several enable sequences.
 	 */
 	for (i = 1; i <= 5 && !pll_12nm_cal_ok(phy); i++) {
-		msleep(20);
+		if (i > 1)
+			msleep(20);
 
 		writel(BIT(0) | BIT(3), base + SYS_CTRL);	/* 0x09 */
 		wmb();
