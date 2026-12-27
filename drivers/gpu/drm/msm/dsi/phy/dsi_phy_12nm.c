@@ -838,6 +838,12 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 	phy->timing.shared_timings.clk_pre_inc_by_2 = false;
 	/* the bootloader / downstream driver run with this bit set */
 	phy->timing.shared_timings.last_line_interleave = true;
+	/*
+	 * Downstream/bootloader HS TX timeout. With the ~3.4 ms reset value
+	 * the HS TX timeout fires every frame on this PHY, the controller
+	 * aborts HS transmission and the lane FIFOs run dry or overflow.
+	 */
+	phy->timing.shared_timings.hs_timer_ctrl = 0x3fd08;
 
 	/* Shutdown PHY initially (bootloader sequence), unless the PLL runs */
 	if (!phy->pll_on) {

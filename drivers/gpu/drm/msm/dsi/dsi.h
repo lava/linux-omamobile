@@ -133,6 +133,8 @@ struct msm_dsi_phy_shared_timings {
 	bool byte_intf_clk_div_2;
 	/* set DSI_VID_CFG0 bit 31 (last line interleave), 12nm PHY */
 	bool last_line_interleave;
+	/* if non-zero, value for DSI_HS_TIMER_CTRL (downstream: 0x3fd08) */
+	u32 hs_timer_ctrl;
 };
 
 struct msm_dsi_phy_clk_request {

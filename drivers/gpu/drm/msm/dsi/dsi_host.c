@@ -876,6 +876,14 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 		data |= DSI_TRIG_CTRL_BLOCK_DMA_WITHIN_FRAME;
 	dsi_write(msm_host, REG_DSI_TRIG_CTRL, data);
 
+	/*
+	 * HS TX timeout: the reset value (~3.4 ms) is shorter than a frame;
+	 * if the PHY asks for it, use the downstream value instead.
+	 */
+	if (phy_shared_timings->hs_timer_ctrl)
+		dsi_write(msm_host, REG_DSI_HS_TIMER_CTRL,
+			  phy_shared_timings->hs_timer_ctrl);
+
 	data = DSI_CLKOUT_TIMING_CTRL_T_CLK_POST(phy_shared_timings->clk_post) |
 		DSI_CLKOUT_TIMING_CTRL_T_CLK_PRE(phy_shared_timings->clk_pre);
 	dsi_write(msm_host, REG_DSI_CLKOUT_TIMING_CTRL, data);
