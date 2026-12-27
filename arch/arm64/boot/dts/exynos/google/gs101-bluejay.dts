@@ -33,6 +33,21 @@
 		 */
 		bootargs = "console=tty0 panic=10 clk_ignore_unused pd_ignore_unused rdinit=/init";
 	};
+
+	/*
+	 * Without a panel node simpledrm guesses the display's physical size
+	 * from its pixels at 96 dpi: 285x635 mm, which sizes everything that
+	 * works in millimetres (the on-screen keyboard) wrongly. simpledrm only
+	 * reads width-mm and height-mm from this node. It stays disabled so that
+	 * fw_devlink does not make the framebuffer wait for a driver this node
+	 * will never have. The size is calculated from the 6.1-inch diagonal at
+	 * 1080x2400; it is not measured.
+	 */
+	panel0: panel {
+		status = "disabled";
+		width-mm = <64>;
+		height-mm = <141>;
+	};
 };
 
 &cont_splash_mem {
@@ -42,6 +57,7 @@
 };
 
 &framebuffer0 {
+	panel = <&panel0>;
 	width = <1080>;
 	height = <2400>;
 	stride = <(1080 * 4)>;
