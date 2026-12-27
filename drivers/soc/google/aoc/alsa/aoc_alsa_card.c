@@ -2158,6 +2158,21 @@ static void aoc_snd_card_remove(struct platform_device *pdev)
 
 }
 
+/*
+ * Userspace may still be playing: stop its streams and power the amplifiers
+ * down. Don't wait for it to close them (snd_card_disconnect_sync()).
+ */
+static void aoc_snd_card_shutdown(struct platform_device *pdev)
+{
+	struct snd_soc_card *card = platform_get_drvdata(pdev);
+
+	if (!card || !snd_soc_card_is_instantiated(card))
+		return;
+
+	snd_card_disconnect(card->snd_card);
+	snd_soc_poweroff(&pdev->dev);
+}
+
 static const struct of_device_id aoc_snd_of_match[] = {
 	{
 		.compatible = "google-aoc-snd-card",
@@ -2173,6 +2188,7 @@ static struct platform_driver aoc_snd_card_drv = {
 	},
 	.probe = aoc_snd_card_probe,
 	.remove = aoc_snd_card_remove,
+	.shutdown = aoc_snd_card_shutdown,
 };
 
 static int aoc_card_init(void)
