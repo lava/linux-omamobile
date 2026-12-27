@@ -7,6 +7,7 @@
  * disabled here; an overlay enables it.
  */
 
+#include <dt-bindings/clock/google,gs101.h>
 #include <dt-bindings/gpio/gpio.h>
 
 /*
@@ -98,5 +99,52 @@
 				regulator-max-microvolt = <1200000>;
 			};
 		};
+	};
+};
+
+/*
+ * Ultrawide camera: a Sony IMX386 at 0x1a on PERIC0 USI3, on the same bus,
+ * clock and reset as the Pixel 7 Pro's. Stock's power-up: LDO15S, LDO1,
+ * LDO6, reset released (1 ms after each), MCLK, 5 ms. MCLK is the 24.576 MHz
+ * oscillator, as the stock sensor settings expect.
+ */
+&usi3 {
+	samsung,mode = <USI_MODE_I2C>;
+};
+
+&hsi2c_3 {
+	clock-frequency = <950000>;
+
+	cam_uw: camera-sensor@1a {
+		compatible = "sony,imx386";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_uw_mclk_on>;
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_LOW>;
+		vif-supply = <&s2mpg11_ldo15s>;
+		vdig-supply = <&cam_ldo6>;
+		vana-supply = <&cam_ldo1>;
+		firmware-name = "omamobile/camera/imx386-uw.bin";
+		orientation = <1>;	/* back */
+		status = "disabled";
+
+		port {
+			cam_uw_out: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <774144000>;
+			};
+		};
+	};
+};
+
+&pinctrl_peric0 {
+	cam_uw_mclk_on: cam-uw-mclk-on-pins {
+		samsung,pins = "gpp3-0";
+		samsung,pin-function = <GS101_PIN_FUNC_2>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_5_MA>;
 	};
 };
