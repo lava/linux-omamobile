@@ -368,6 +368,19 @@ static int pll_12nm_enable_seq(struct dsi_pll_12nm *pll)
 	return pll_12nm_poll_for_lock(pll) ? 0 : -ETIMEDOUT;
 }
 
+static void dsi_12nm_phy_hstx_drv_ctrl(struct msm_dsi_phy *phy, bool enable)
+{
+	void __iomem *base = phy->base;
+	u32 data = enable ? (BIT(2) | BIT(3)) : 0;
+
+	writel(data, base + HSTX_DRIV_INDATA_CTRL_CLKLANE);
+	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE0);
+	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE1);
+	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE2);
+	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE3);
+	wmb();
+}
+
 /*
  * VCO clock ops
  */
@@ -447,6 +460,16 @@ enable_gp:
 	writel(readl(base + SSC0) | BIT(6), base + SSC0);	/* GP_CLK_EN */
 	wmb();
 
+	/*
+	 * Like downstream, only turn the HS TX drivers on once the PLL is
+	 * locked and the HS clock is running. Enabling them earlier leaves
+	 * the lanes' HS handshake stuck: the DSI lane FIFOs over/underflow,
+	 * HS_TX timeouts fire and the panel never gets a picture.
+	 */
+	dsi_12nm_phy_hstx_drv_ctrl(pll->phy, false);
+	udelay(1);
+	dsi_12nm_phy_hstx_drv_ctrl(pll->phy, true);
+
 	pll->phy->pll_on = true;
 
 	dev_dbg(dev, "DSI PLL locked: vco %lu post_div %u gp_div %u pix_div %u\n",
@@ -461,6 +484,9 @@ static void dsi_pll_12nm_vco_unprepare(struct clk_hw *hw)
 	struct dsi_pll_12nm *pll = to_pll_12nm(hw);
 	void __iomem *base = pll->phy->base;
 	u32 data;
+
+	/* HS TX drivers off before the HS clock goes away (downstream) */
+	dsi_12nm_phy_hstx_drv_ctrl(pll->phy, false);
 
 	data = readl(base + SSC0);
 	data &= ~BIT(6);	/* GP_CLK_EN */
@@ -766,18 +792,6 @@ static int dsi_pll_12nm_init(struct msm_dsi_phy *phy)
 /*
  * PHY ops
  */
-static void dsi_12nm_phy_hstx_drv_ctrl(struct msm_dsi_phy *phy, bool enable)
-{
-	void __iomem *base = phy->base;
-	u32 data = enable ? (BIT(2) | BIT(3)) : 0;
-
-	writel(data, base + HSTX_DRIV_INDATA_CTRL_CLKLANE);
-	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE0);
-	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE1);
-	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE2);
-	writel(data, base + HSTX_DRIV_INDATA_CTRL_LANE3);
-	wmb();
-}
 
 static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 			       struct msm_dsi_phy_clk_request *clk_req)
@@ -829,7 +843,8 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 	writel(0x00, base + HSTX_DATAREV_CTRL_CLKLANE);
 	wmb();
 
-	dsi_12nm_phy_hstx_drv_ctrl(phy, true);
+	/* HS TX drivers are switched on by the PLL once it is locked */
+	dsi_12nm_phy_hstx_drv_ctrl(phy, phy->pll_on);
 
 	return 0;
 }
