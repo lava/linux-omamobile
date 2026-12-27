@@ -800,6 +800,8 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
 	phy->timing.shared_timings.clk_pre = pll->clk_pre;
 	phy->timing.shared_timings.clk_post = pll->clk_post;
 	phy->timing.shared_timings.clk_pre_inc_by_2 = false;
+	/* the bootloader / downstream driver run with this bit set */
+	phy->timing.shared_timings.last_line_interleave = true;
 
 	writel(BIT(0), base + CTRL0);	/* CFG_CLK_EN */
 

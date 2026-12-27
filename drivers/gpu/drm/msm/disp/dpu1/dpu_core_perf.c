@@ -103,11 +103,14 @@ static u64 _dpu_core_perf_calc_clk(const struct dpu_perf_cfg *perf_cfg,
 
 	/*
 	 * The interface pulls active pixels at the pixel clock rate, so the
-	 * core clock must never be below it. With a 1200x1920 panel the
-	 * formula above gives ~152 MHz while the pixel clock is 165 MHz: the
-	 * MDP underruns and the panel shows nothing.
+	 * core clock must never be below it, and in practice needs plenty of
+	 * margin. With a 1200x1920 panel the formula above gives ~152 MHz
+	 * while the pixel clock is 165 MHz: the MDP underruns, the DSI FIFO
+	 * error latches and the panel shows nothing. The bootloader runs the
+	 * MDP at 320 MHz; ask for twice the pixel clock (capped at the max
+	 * core clock by the caller).
 	 */
-	mode_clk = max_t(u64, mode_clk, (u64)mode->clock * 1000);
+	mode_clk = max_t(u64, mode_clk, (u64)mode->clock * 1000 * 2);
 
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		pstate = to_dpu_plane_state(plane->state);

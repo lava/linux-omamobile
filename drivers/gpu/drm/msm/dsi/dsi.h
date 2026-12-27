@@ -131,6 +131,8 @@ struct msm_dsi_phy_shared_timings {
 	u32 clk_pre;
 	bool clk_pre_inc_by_2;
 	bool byte_intf_clk_div_2;
+	/* set DSI_VID_CFG0 bit 31 (last line interleave), 12nm PHY */
+	bool last_line_interleave;
 };
 
 struct msm_dsi_phy_clk_request {

@@ -828,6 +828,8 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 		data |= DSI_VID_CFG0_VIRT_CHANNEL(msm_host->channel);
 		if (msm_dsi_host_is_wide_bus_enabled(&msm_host->base))
 			data |= DSI_VID_CFG0_DATABUS_WIDEN;
+		if (phy_shared_timings->last_line_interleave)
+			data |= BIT(31);
 		dsi_write(msm_host, REG_DSI_VID_CFG0, data);
 
 		/* Do not swap RGB colors */
