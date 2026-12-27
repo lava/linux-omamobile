@@ -886,28 +886,46 @@ static int dsi_12nm_phy_enable(struct msm_dsi_phy *phy,
  * controller is clocked (exactly what fixed it live) gives the same
  * calibration as the bootloader (~0x3c/0x5e/0x7e).
  */
+static bool pll_12nm_cal_ok(struct msm_dsi_phy *phy)
+{
+	/* bad/unfinished calibration reads 3f 00 40, good ~3c 5e 7e */
+	return readl(phy->base + 0x2a0) != 0;
+}
+
 static void dsi_12nm_phy_link_clk_on(struct msm_dsi_phy *phy)
 {
 	struct dsi_pll_12nm *pll = phy->tuning_cfg;
 	void __iomem *base = phy->base;
+	int i;
 
 	pll_12nm_log(phy, "link_clk_on before");
 	if (!phy->pll_on)
 		return;
 
-	writel(BIT(0) | BIT(3), base + SYS_CTRL);	/* 0x09 */
-	wmb();
-	udelay(10);
+	/*
+	 * The HS driver slew-rate calibration only completes when the PLL is
+	 * restarted after it has been running stably for a while; a restart
+	 * right after the first lock leaves it stuck at 3f/00/40 and the panel
+	 * black. Let the PLL run, restart it and check the result; retry a
+	 * few times, like downstream tries several enable sequences.
+	 */
+	for (i = 1; i <= 5 && !pll_12nm_cal_ok(phy); i++) {
+		msleep(20);
 
-	if (pll_12nm_enable_seq(pll)) {
-		dev_err(&phy->pdev->dev, "DSI PLL failed to re-lock\n");
-		return;
+		writel(BIT(0) | BIT(3), base + SYS_CTRL);	/* 0x09 */
+		wmb();
+		udelay(10);
+
+		if (pll_12nm_enable_seq(pll)) {
+			dev_err(&phy->pdev->dev, "DSI PLL failed to re-lock\n");
+			continue;
+		}
+
+		writel(readl(base + SSC0) | BIT(6), base + SSC0); /* GP_CLK_EN */
+		usleep_range(1000, 1500);
+		dev_info(&phy->pdev->dev, "12nm calibration attempt %d: %s\n",
+			 i, pll_12nm_cal_ok(phy) ? "ok" : "failed");
 	}
-
-	writel(readl(base + SSC0) | BIT(6), base + SSC0);	/* GP_CLK_EN */
-	dsi_12nm_phy_hstx_drv_ctrl(phy, false);
-	udelay(1);
-	dsi_12nm_phy_hstx_drv_ctrl(phy, true);
 
 	pll_12nm_log(phy, "link_clk_on after");
 }
