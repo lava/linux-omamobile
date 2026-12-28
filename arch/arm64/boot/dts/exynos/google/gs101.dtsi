@@ -1929,7 +1929,8 @@
 			 * (the bootloader leaves them all on). No samsung,dtzpc:
 			 * these blocks have no CMU driver, so their D_TZPC can't be
 			 * described; the block's driver adds it with its CMU,
-			 * before anything powers the domain back on.
+			 * before anything powers the domain back on. pd_csis has
+			 * its own: the camera receiver powers it back on.
 			 */
 			pd_g2d: power-domain@2300 {
 				compatible = "google,gs101-pd";
@@ -1952,6 +1953,7 @@
 				reg = <0x2400 0x80>;
 				#power-domain-cells = <0>;
 				label = "csis";
+				samsung,dtzpc = <&dtzpc_csis>;
 				status = "disabled";
 			};
 
@@ -2171,6 +2173,13 @@
 		};
 
 		/* Camera block (CSIS): routing system registers [Google GPL DT] */
+		/* Only its address, for pd_csis; CMU_CSIS has no clock driver */
+		dtzpc_csis: dtzpc@1a410000 {
+			compatible = "google,gs101-dtzpc";
+			reg = <0x1a410000 0x10000>;
+			status = "disabled";
+		};
+
 		sysreg_csis: syscon@1a420000 {
 			compatible = "google,gs101-csis-sysreg", "syscon";
 			reg = <0x1a420000 0x10000>;
@@ -2181,15 +2190,16 @@
 		 * CSIS links, as on gs201 but for the interrupts: 0 and 1 have
 		 * four lanes each, 2 has two of its own or four with link 3's.
 		 * All feed CSIS WDMA context 0 with the EBUF bypassed, so they
-		 * stream one at a time. The block sits in pd_csis, which must
-		 * be on: these nodes don't take it yet, as its access settings
-		 * and clocks are not restored after a power cycle.
+		 * stream one at a time. The block sits in pd_csis: its driver
+		 * restores the access settings (dtzpc_csis), the receiver's
+		 * driver the clocks (the "cmu" range).
 		 */
 		csis0: csis@1a440000 {
 			compatible = "google,gs101-csis", "google,gs201-csis";
 			reg = <0x1a440000 0x1000>, <0x1a4d0000 0x1000>,
-			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
-			reg-names = "link", "dma", "wdma", "ebuf";
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>,
+			      <0x1a400000 0x8000>;
+			reg-names = "link", "dma", "wdma", "ebuf", "cmu";
 			interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "link", "wdma";
@@ -2200,6 +2210,7 @@
 			google,csis-link = <0>;
 			google,wdma-context = <0>;
 			google,csis-sysreg = <&sysreg_csis>;
+			power-domains = <&pd_csis>;
 			status = "disabled";
 
 			port {
@@ -2211,8 +2222,9 @@
 		csis1: csis@1a450000 {
 			compatible = "google,gs101-csis", "google,gs201-csis";
 			reg = <0x1a450000 0x1000>, <0x1a4d0000 0x1000>,
-			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
-			reg-names = "link", "dma", "wdma", "ebuf";
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>,
+			      <0x1a400000 0x8000>;
+			reg-names = "link", "dma", "wdma", "ebuf", "cmu";
 			interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "link", "wdma";
@@ -2223,6 +2235,7 @@
 			google,csis-link = <1>;
 			google,wdma-context = <0>;
 			google,csis-sysreg = <&sysreg_csis>;
+			power-domains = <&pd_csis>;
 			status = "disabled";
 
 			port {
@@ -2234,8 +2247,9 @@
 		csis2: csis@1a460000 {
 			compatible = "google,gs101-csis", "google,gs201-csis";
 			reg = <0x1a460000 0x1000>, <0x1a4d0000 0x1000>,
-			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
-			reg-names = "link", "dma", "wdma", "ebuf";
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>,
+			      <0x1a400000 0x8000>;
+			reg-names = "link", "dma", "wdma", "ebuf", "cmu";
 			interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "link", "wdma";
@@ -2246,6 +2260,7 @@
 			google,csis-link = <2>;
 			google,wdma-context = <0>;
 			google,csis-sysreg = <&sysreg_csis>;
+			power-domains = <&pd_csis>;
 			status = "disabled";
 
 			port {
@@ -2257,8 +2272,9 @@
 		csis4: csis@1a480000 {
 			compatible = "google,gs101-csis", "google,gs201-csis";
 			reg = <0x1a480000 0x1000>, <0x1a4d0000 0x1000>,
-			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
-			reg-names = "link", "dma", "wdma", "ebuf";
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>,
+			      <0x1a400000 0x8000>;
+			reg-names = "link", "dma", "wdma", "ebuf", "cmu";
 			interrupts = <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "link", "wdma";
@@ -2269,6 +2285,7 @@
 			google,csis-link = <4>;
 			google,wdma-context = <0>;
 			google,csis-sysreg = <&sysreg_csis>;
+			power-domains = <&pd_csis>;
 			status = "disabled";
 
 			port {
