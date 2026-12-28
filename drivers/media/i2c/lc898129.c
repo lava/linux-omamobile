@@ -22,7 +22,8 @@
  * other way round, so that higher values focus closer.
  *
  * The Pixel 6a's module (an LC898129DP, by its camera software) takes 10 bits
- * instead and ignores those above; onnn,focus-max gives its range.
+ * instead and ignores those above; onnn,focus-max gives its range. Its near
+ * end is the highest target (onnn,focus-near-high).
  *
  * Registers used (all others, the calibration memory included, are never
  * written):
@@ -69,6 +70,7 @@ struct lc898129 {
 	struct v4l2_ctrl *focus;
 	struct regulator *supplies[LC898129_NUM_SUPPLIES];
 	u32 pos_max;
+	bool near_high;		/* the highest target is the near end */
 	bool active;
 };
 
@@ -79,7 +81,7 @@ static inline struct lc898129 *to_lc898129(struct v4l2_subdev *sd)
 
 static int lc898129_move(struct lc898129 *lens, u32 val)
 {
-	u32 target = lens->pos_max - val;
+	u32 target = lens->near_high ? val : lens->pos_max - val;
 	int ret;
 
 	ret = cci_write(lens->regmap, LC898129_REG_FOCUS,
@@ -149,21 +151,25 @@ static void lc898129_supplies_off(struct lc898129 *lens)
 			regulator_disable(lens->supplies[i]);
 }
 
-/* The controller boots after the sensor's reset: wait until it answers. */
+/*
+ * The controller boots after the sensor's reset. It answers before it runs:
+ * on the Pixel 6a the servo mode then reads 0 for 50 to 65 ms, and the
+ * controller sets its own focus target at the end, so wait for the servo.
+ */
 static int lc898129_wait_ready(struct lc898129 *lens)
 {
 	u64 servo = 0;
 	int ret, err;
 
-	ret = read_poll_timeout(cci_read, err, !err, 5000,
+	ret = read_poll_timeout(cci_read, err, !err && servo, 5000,
 				LC898129_READY_TIMEOUT_US, false,
 				lens->regmap, LC898129_REG_SERVO, &servo, NULL);
 	if (ret)
-		dev_err(lens->dev, "doesn't answer: %d\n", err);
+		dev_err(lens->dev, "not ready: %d, servo mode 0x%llx\n", err, servo);
 	else
 		dev_dbg(lens->dev, "servo mode 0x%llx\n", servo);
 
-	return ret ? err : 0;
+	return ret;
 }
 
 static int lc898129_power_on(struct device *dev)
@@ -249,6 +255,8 @@ static int lc898129_probe(struct i2c_client *client)
 	if (!lens->pos_max || lens->pos_max > LC898129_POS_MAX)
 		return dev_err_probe(dev, -EINVAL, "focus-max %u\n",
 				     lens->pos_max);
+
+	lens->near_high = device_property_read_bool(dev, "onnn,focus-near-high");
 
 	/* the sensor powers the module; these only keep the rails counted */
 	for (i = 0; i < LC898129_NUM_SUPPLIES; i++) {

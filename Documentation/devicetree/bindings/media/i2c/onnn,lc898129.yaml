@@ -43,6 +43,12 @@ properties:
       The highest focus target the module's controller takes. The Pixel 6a's
       takes 10 bits (1023), the Pixel 9a's 12.
 
+  onnn,focus-near-high:
+    type: boolean
+    description:
+      The module focuses closest at the highest target, as the Pixel 6a's
+      does, instead of at 0.
+
 required:
   - compatible
   - reg
