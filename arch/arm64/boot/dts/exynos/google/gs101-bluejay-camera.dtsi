@@ -21,6 +21,19 @@
  * sub-PMIC. Nothing sets them: they are descriptions only.
  */
 / {
+	reserved-memory {
+		/* capture buffers; ordinary memory while no camera runs */
+		camera_pool: camera-pool {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x8000000>;
+			/* read with the root's #address-cells (2), not #size-cells */
+			alignment = <0x0 0x200000>;
+			alloc-ranges = <0x0 0x80000000 0x80000000>;
+			status = "disabled";
+		};
+	};
+
 	pp3200_bb_cam: regulator-pp3200-bb-cam {
 		compatible = "regulator-fixed";
 		regulator-name = "PP3200_BB_CAM";
@@ -133,11 +146,27 @@
 
 		port {
 			cam_uw_out: endpoint {
+				remote-endpoint = <&csis1_in>;
 				data-lanes = <1 2 3 4>;
 				link-frequencies = /bits/ 64 <774144000>;
 			};
 		};
 	};
+};
+
+/* Link 1, found by trying: links 0 and 2 (the Pixel 7 Pro's) stay silent */
+&csis1 {
+	memory-region = <&camera_pool>;
+};
+
+&csis1_in {
+	remote-endpoint = <&cam_uw_out>;
+	data-lanes = <1 2 3 4>;
+};
+
+&csis_dcphy {
+	/* receive settings, generated from the phone's own camera software */
+	firmware-name = "omamobile/camera/gs201-dcphy.bin";
 };
 
 &pinctrl_peric0 {
