@@ -171,4 +171,14 @@
  */
 #define CSIS_SYSREG_PHY_RESET		0x500
 
+/* gs101's CMU_CSIS: the settings a power cycle of the block loses */
+#define CMU_CSIS_MUX_BUS_USER		0x0600	/* PLL_CON0_MUX_CLKCMU_CSIS_BUS_USER */
+#define CMU_CSIS_BUS_USER_SEL		BIT(4)	/* CMU_TOP's bus clock, not the oscillator */
+#define CMU_CSIS_OPTION			0x0800	/* CSIS_CMU_CSIS_CONTROLLER_OPTION */
+#define CMU_CSIS_OPTION_VAL		0xf1000000	/* the bootloader's */
+#define CMU_CSIS_DIV_BUSP		0x1800	/* CLK_CON_DIV_DIV_CLK_CSIS_BUSP */
+#define CMU_CSIS_BUSP_DIV2		1
+
+#define CSIS_AUTOSUSPEND_MS		1000
+
 #endif /* GS201_CSIS_REGS_H */

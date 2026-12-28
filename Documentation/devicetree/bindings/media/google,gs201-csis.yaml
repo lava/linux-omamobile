@@ -34,11 +34,11 @@ properties:
 
   reg:
     minItems: 1
-    maxItems: 4
+    maxItems: 5
 
   reg-names:
     minItems: 1
-    maxItems: 4
+    maxItems: 5
 
   interrupts:
     minItems: 1
@@ -156,6 +156,8 @@ allOf:
                 then stream one at a time)
             - description: the EBUF control (shared by all links), bypassed on
                 the way to the WDMA
+            - description: the block's clock controller (gs101, shared by all
+                links), some settings of which a power cycle loses
         reg-names:
           minItems: 3
           items:
@@ -163,6 +165,7 @@ allOf:
             - const: dma
             - const: wdma
             - const: ebuf
+            - const: cmu
         interrupts:
           items:
             - description: link interrupt

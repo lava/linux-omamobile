@@ -42,6 +42,7 @@
 #include <linux/phy/phy-mipi-dphy.h>
 #include <dt-bindings/phy/phy.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
@@ -181,6 +182,7 @@ struct gs201_csis {
 	void __iomem *dma;
 	void __iomem *wdma;
 	void __iomem *ebuf_regs;	/* optional, shared */
+	void __iomem *cmu;		/* optional, shared: the block's CMU */
 	struct phy *phy;
 	struct clk *cam_clk;		/* optional: ACPM CAM DVFS domain */
 	struct clk *int_clk;		/* optional: ACPM INT (bus) DVFS domain */
@@ -1976,9 +1978,13 @@ static int gs201_csis_start_streaming(struct vb2_queue *vq, unsigned int count)
 	if (ret)
 		goto err_return;
 
-	ret = video_device_pipeline_alloc_start(&csis->vdev);
+	ret = pm_runtime_resume_and_get(csis->dev);
 	if (ret)
 		goto err_release;
+
+	ret = video_device_pipeline_alloc_start(&csis->vdev);
+	if (ret)
+		goto err_pm;
 
 	csis->sequence = 0;
 	memset(&csis->stats, 0, sizeof(csis->stats));
@@ -2042,6 +2048,8 @@ err_wdma:
 	}
 err_pipeline:
 	video_device_pipeline_stop(&csis->vdev);
+err_pm:
+	pm_runtime_put_autosuspend(csis->dev);
 err_release:
 	gs201_csis_release(csis);
 err_return:
@@ -2124,6 +2132,7 @@ static void gs201_csis_stop_streaming(struct vb2_queue *vq)
 	gs201_csis_print_bits(NULL, csis->dev, "WDMA FS by channel", csis->stats.wdma_fs, 4);
 	gs201_csis_print_bits(NULL, csis->dev, "WDMA FE by channel", csis->stats.wdma_fe, 4);
 	gs201_csis_print_bits(NULL, csis->dev, "WDMA line ends by channel", csis->stats.wdma_le, 4);
+	pm_runtime_put_autosuspend(csis->dev);
 }
 
 static const struct vb2_ops gs201_csis_vb2_ops = {
@@ -2483,6 +2492,30 @@ err_mdev:
 	return ret;
 }
 
+/*
+ * gs101 forgets three of its CMU_CSIS settings in a power cycle: restore what
+ * the bootloader sets, in the order of stock's list. The other registers on
+ * that list come back as they were, and the domain driver's SMC restores the
+ * access settings and leaves the S2MPUs open. There is no clock driver for
+ * CMU_CSIS yet; it would take this over.
+ */
+static int gs201_csis_runtime_resume(struct device *dev)
+{
+	struct gs201_csis *csis = dev_get_drvdata(dev);
+
+	if (csis->cmu) {
+		writel(CMU_CSIS_BUSP_DIV2, csis->cmu + CMU_CSIS_DIV_BUSP);
+		writel(CMU_CSIS_BUS_USER_SEL, csis->cmu + CMU_CSIS_MUX_BUS_USER);
+		writel(CMU_CSIS_OPTION_VAL, csis->cmu + CMU_CSIS_OPTION);
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops gs201_csis_pm_ops = {
+	RUNTIME_PM_OPS(NULL, gs201_csis_runtime_resume, NULL)
+};
+
 static int gs201_csis_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -2546,6 +2579,14 @@ static int gs201_csis_probe(struct platform_device *pdev)
 	if (res) {
 		csis->ebuf_regs = devm_ioremap(dev, res->start, resource_size(res));
 		if (!csis->ebuf_regs)
+			return -ENOMEM;
+	}
+
+	/* As is the block's CMU; only where the power domain cycles. */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cmu");
+	if (res) {
+		csis->cmu = devm_ioremap(dev, res->start, resource_size(res));
+		if (!csis->cmu)
 			return -ENOMEM;
 	}
 
@@ -2637,6 +2678,13 @@ no_wdma:
 	csis->pix.width = CSIS_DEF_WIDTH;
 	csis->pix.height = CSIS_DEF_HEIGHT;
 	gs201_csis_fill_pix(&csis->pix, csis->fmt);
+
+	/* The block is only on while streaming, and a little after. */
+	pm_runtime_set_autosuspend_delay(dev, CSIS_AUTOSUSPEND_MS);
+	pm_runtime_use_autosuspend(dev);
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		goto err_mem;
 
 	ret = gs201_csis_register(csis);
 	if (ret)
@@ -2732,6 +2780,7 @@ static struct platform_driver gs201_csis_driver = {
 	.driver = {
 		.name = CSIS_DRIVER_NAME,
 		.of_match_table = gs201_csis_of_match,
+		.pm = pm_ptr(&gs201_csis_pm_ops),
 	},
 };
 module_platform_driver(gs201_csis_driver);
