@@ -103,9 +103,22 @@
 			};
 
 			/*
-			 * Stock sets no voltage: it stays at the chip's own
-			 * default. These are stock's limits.
+			 * Stock sets no voltage for LDO2 and LDO6: they stay at
+			 * the chip's own defaults. These are stock's limits.
 			 */
+			cam_ldo2: ldo2 {
+				regulator-name = "vdda_front";
+				regulator-min-microvolt = <2250000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			/* stock writes selector 0xa0 */
+			cam_ldo5: ldo5 {
+				regulator-name = "vddd_front";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
 			cam_ldo6: ldo6 {
 				regulator-name = "vddd_cam";
 				regulator-min-microvolt = <500000>;
@@ -153,6 +166,55 @@
 			};
 		};
 	};
+};
+
+/*
+ * Front camera: a Sony IMX355 at 0x1a on PERIC0 USI2. Stock's power-up:
+ * LDO15S, LDO2, LDO5, reset released, MCLK (1 ms after each). MCLK is the
+ * 24.576 MHz oscillator and the lane rate 706.56 Mbps, as in the stock
+ * sensor settings.
+ */
+&usi2 {
+	samsung,mode = <USI_MODE_I2C>;
+};
+
+&hsi2c_2 {
+	clock-frequency = <370000>;
+
+	cam_front: camera-sensor@1a {
+		compatible = "sony,imx355";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor_mclk2_fn>;
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
+		dovdd-supply = <&s2mpg11_ldo15s>;
+		dvdd-supply = <&cam_ldo5>;
+		avdd-supply = <&cam_ldo2>;
+		orientation = <0>;	/* front */
+		rotation = <90>;
+		status = "disabled";
+
+		port {
+			cam_front_out: endpoint {
+				remote-endpoint = <&csis4_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <353280000>;
+			};
+		};
+	};
+};
+
+/* Link 4, with link 5's lanes; found by trying: 0, 2 and 6 stay silent */
+&csis4 {
+	memory-region = <&camera_pool>;
+};
+
+&csis4_in {
+	remote-endpoint = <&cam_front_out>;
+	data-lanes = <1 2 3 4>;
 };
 
 /* Link 1, found by trying: links 0 and 2 (the Pixel 7 Pro's) stay silent */
