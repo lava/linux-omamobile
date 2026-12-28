@@ -337,6 +337,22 @@
 &tlmm {
 	gpio-reserved-ranges = <0 4>;
 
+	quin_mi2s_default: quin-mi2s-default-state {
+		data-pins {
+			pins = "gpio85", "gpio86", "gpio88";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio87";
+			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
 	keys_default: keys-default-state {
 		pins = "gpio91";
 		function = "gpio";
@@ -502,5 +518,80 @@
 	zap-shader {
 		memory-region = <&zap_shader_region>;
 		firmware-name = "qcom/sdm439/lenovo/yt-x705x/a506_zap.mdt";
+	};
+};
+
+&adsp {
+	status = "okay";
+};
+
+&adsp_mem {
+	status = "okay";
+};
+
+&apr {
+	status = "okay";
+};
+
+&blsp2_i2c2 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	speaker_right: amplifier@4c {
+		compatible = "ti,tas2562";
+		reg = <0x4c>;
+		shutdown-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		ti,imon-slot-no = <0>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "Right";
+	};
+
+	speaker_left: amplifier@4e {
+		compatible = "ti,tas2562";
+		reg = <0x4e>;
+		shutdown-gpios = <&tlmm 16 GPIO_ACTIVE_HIGH>;
+		ti,imon-slot-no = <0>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "Left";
+	};
+};
+
+&sound {
+	model = "lenovo-ytx705";
+
+	pinctrl-0 = <&quin_mi2s_default>;
+	pinctrl-names = "default";
+
+	widgets = "Speaker", "Left Speaker",
+		  "Speaker", "Right Speaker";
+	pin-switches = "Left Speaker", "Right Speaker";
+	audio-routing = "Left Speaker", "Left OUT",
+			"Right Speaker", "Right OUT",
+			"MM_DL1", "MultiMedia1 Playback";
+
+	status = "okay";
+
+	multimedia1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	quinary-dai-link {
+		link-name = "Quinary MI2S";
+
+		cpu {
+			sound-dai = <&q6afedai QUINARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&speaker_left>, <&speaker_right>;
+		};
 	};
 };
