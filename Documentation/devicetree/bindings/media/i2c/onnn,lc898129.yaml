@@ -34,6 +34,15 @@ properties:
   vdda-supply:
     description: Actuator driver analogue supply (VDDA).
 
+  onnn,focus-max:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 1
+    maximum: 4095
+    default: 4095
+    description:
+      The highest focus target the module's controller takes. The Pixel 6a's
+      takes 10 bits (1023), the Pixel 9a's 12.
+
 required:
   - compatible
   - reg

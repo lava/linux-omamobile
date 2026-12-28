@@ -21,6 +21,9 @@
  * register is the near end, 4095 the far end; the V4L2 control counts the
  * other way round, so that higher values focus closer.
  *
+ * The Pixel 6a's module (an LC898129DP, by its camera software) takes 10 bits
+ * instead and ignores those above; onnn,focus-max gives its range.
+ *
  * Registers used (all others, the calibration memory included, are never
  * written):
  *   0xf010 servo mode (read only: the controller is up once it answers)
@@ -33,6 +36,7 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 
 #include <media/v4l2-cci.h>
@@ -44,7 +48,7 @@
 #define LC898129_FOCUS_CMD		0x00020000
 #define LC898129_REG_HALL		CCI_REG32(0x0548)
 
-#define LC898129_POS_MAX		4095
+#define LC898129_POS_MAX		4095	/* unless onnn,focus-max says otherwise */
 #define LC898129_READY_TIMEOUT_US	200000
 
 static bool debug_position;
@@ -64,6 +68,7 @@ struct lc898129 {
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *focus;
 	struct regulator *supplies[LC898129_NUM_SUPPLIES];
+	u32 pos_max;
 	bool active;
 };
 
@@ -74,7 +79,7 @@ static inline struct lc898129 *to_lc898129(struct v4l2_subdev *sd)
 
 static int lc898129_move(struct lc898129 *lens, u32 val)
 {
-	u32 target = LC898129_POS_MAX - val;
+	u32 target = lens->pos_max - val;
 	int ret;
 
 	ret = cci_write(lens->regmap, LC898129_REG_FOCUS,
@@ -211,7 +216,7 @@ static int lc898129_init_controls(struct lc898129 *lens)
 	/* 0 is where the controller parks the lens itself: the far end */
 	lens->focus = v4l2_ctrl_new_std(hdl, &lc898129_ctrl_ops,
 					V4L2_CID_FOCUS_ABSOLUTE, 0,
-					LC898129_POS_MAX, 1, 0);
+					lens->pos_max, 1, 0);
 	if (hdl->error) {
 		int ret = hdl->error;
 
@@ -238,6 +243,12 @@ static int lc898129_probe(struct i2c_client *client)
 	lens->regmap = devm_cci_regmap_init_i2c(client, 16);
 	if (IS_ERR(lens->regmap))
 		return PTR_ERR(lens->regmap);
+
+	lens->pos_max = LC898129_POS_MAX;
+	device_property_read_u32(dev, "onnn,focus-max", &lens->pos_max);
+	if (!lens->pos_max || lens->pos_max > LC898129_POS_MAX)
+		return dev_err_probe(dev, -EINVAL, "focus-max %u\n",
+				     lens->pos_max);
 
 	/* the sensor powers the module; these only keep the rails counted */
 	for (i = 0; i < LC898129_NUM_SUPPLIES; i++) {
