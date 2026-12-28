@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Samsung S6E3FC3 DSI command-mode AMOLED panel, P10 (Google Pixel 7)
+ * Samsung S6E3FC3 DSI command-mode AMOLED panel: P10 (Google Pixel 7), the
+ * Pixel 6a's and AMS646YD01 (Samsung Galaxy S20 FE)
  *
  * Command sequences from Google's GPL panel driver
  * (google-modules/display/samsung/panel/panel-samsung-s6e3fc3-p10.c),
@@ -163,6 +164,30 @@ static void s6e3fc3_p10_init(struct mipi_dsi_multi_context *ctx)
 	s6e3fc3_unlock_lvl2(ctx);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x60, 0x00);
 	s6e3fc3_freq_update(ctx);
+	s6e3fc3_lock_lvl2(ctx);
+}
+
+/*
+ * Cold init of the Pixel 6a's panel (Google's s6e3fc3_6a_init_cmds), 60 Hz
+ * only. The local HBM circle's position is left out, as local HBM is.
+ */
+static void s6e3fc3_6a_init(struct mipi_dsi_multi_context *ctx)
+{
+	mipi_dsi_dcs_exit_sleep_mode_multi(ctx);
+	mipi_dsi_msleep(ctx, 120);
+
+	mipi_dsi_dcs_write_seq_multi(ctx, MIPI_DCS_SET_TEAR_ON, 0x00);
+	mipi_dsi_dcs_set_column_address_multi(ctx, 0, 1080 - 1);
+	mipi_dsi_dcs_set_page_address_multi(ctx, 0, 2400 - 1);
+
+	s6e3fc3_unlock_lvl2(ctx);
+	/* FQ CON */
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x27, 0xf2);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xf2, 0x80);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xf7, 0x07);
+	/* IRC */
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x03, 0x8f);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8f, 0x25);
 	s6e3fc3_lock_lvl2(ctx);
 }
 
@@ -395,6 +420,22 @@ static const struct drm_display_mode s6e3fc3_p10_mode = {
 	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
 };
 
+/* 1080x2400 at 60 Hz, the Pixel 6a's only rate */
+static const struct drm_display_mode s6e3fc3_6a_mode = {
+	.clock = (1080 + 32 + 12 + 26) * (2400 + 12 + 4 + 26) * 60 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 32,
+	.hsync_end = 1080 + 32 + 12,
+	.htotal = 1080 + 32 + 12 + 26,
+	.vdisplay = 2400,
+	.vsync_start = 2400 + 12,
+	.vsync_end = 2400 + 12 + 4,
+	.vtotal = 2400 + 12 + 4 + 26,
+	.width_mm = 64,
+	.height_mm = 142,
+	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+};
+
 /* 1080x2400 at 120 Hz for AMS646YD01 (Samsung Galaxy S20 FE / r8q) */
 static const struct drm_display_mode s6e3fc3_ams646yd01_mode = {
 	.clock = (1080 + 80 + 84 + 88) * (2400 + 15 + 2 + 2) * 120 / 1000,
@@ -603,6 +644,20 @@ static const struct s6e3fc3_desc s6e3fc3_p10_desc = {
 	.post_dsc = NULL,
 };
 
+/* The PPS is P10's, byte for byte. TE2 is only wired up for touch: left off. */
+static const struct s6e3fc3_desc s6e3fc3_6a_desc = {
+	.mode = &s6e3fc3_6a_mode,
+	.pps = s6e3fc3_p10_pps,
+	.slice_height = 48,
+	.max_brightness = 2047,
+	.default_brightness = 1023,
+	.wrap_lvl0_on_off = false,
+	.has_te2 = false,
+	.has_c2_9d = true,
+	.init = s6e3fc3_6a_init,
+	.post_dsc = NULL,
+};
+
 static const struct s6e3fc3_desc s6e3fc3_ams646yd01_desc = {
 	.mode = &s6e3fc3_ams646yd01_mode,
 	.pps = s6e3fc3_ams646yd01_pps,
@@ -618,6 +673,7 @@ static const struct s6e3fc3_desc s6e3fc3_ams646yd01_desc = {
 
 static const struct of_device_id s6e3fc3_of_match[] = {
 	{ .compatible = "samsung,s6e3fc3-p10", .data = &s6e3fc3_p10_desc },
+	{ .compatible = "samsung,s6e3fc3-6a", .data = &s6e3fc3_6a_desc },
 	{ .compatible = "samsung,s6e3fc3-ams646yd01", .data = &s6e3fc3_ams646yd01_desc },
 	{ /* sentinel */ }
 };

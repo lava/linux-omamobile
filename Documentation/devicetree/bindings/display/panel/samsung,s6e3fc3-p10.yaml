@@ -23,6 +23,7 @@ properties:
   compatible:
     enum:
       - samsung,s6e3fc3-p10
+      - samsung,s6e3fc3-6a
       - samsung,s6e3fc3-ams646yd01
 
   reg:
