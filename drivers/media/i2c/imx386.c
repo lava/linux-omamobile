@@ -22,6 +22,7 @@
 #include <linux/i2c.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
@@ -41,6 +42,7 @@
 #define IMX386_REG_FRAME_COUNT		CCI_REG8(0x0005)
 #define IMX386_REG_CHIP_ID		CCI_REG16(0x0016)
 #define IMX386_CHIP_ID			0x0386
+#define IMX363_CHIP_ID			0x0363
 #define IMX712_CHIP_ID			0x0712
 #define IMX386_REG_EXPOSURE		CCI_REG16(0x0202)
 #define IMX386_REG_ANALOG_GAIN		CCI_REG16(0x0204)
@@ -132,6 +134,8 @@ static const char * const imx386_supply_names[] = {
 	/* board supplies feeding the module's regulators, first (optional) */
 	"vbb", "vbuck",
 	"vif", "vdig", "vana",
+	/* a module's second analog supply (optional) */
+	"vana2",
 };
 
 #define IMX386_NUM_SUPPLIES	ARRAY_SIZE(imx386_supply_names)
@@ -154,8 +158,9 @@ struct imx386 {
 
 	struct clk *mclk;
 	struct gpio_desc *reset;
-	u16 chip_id;	/* IMX386 (Pixel 7 Pro) or IMX712 (Pixel 9a), from the compatible */
+	u16 chip_id;	/* IMX386, IMX363 or IMX712, from the compatible */
 	struct regulator *supplies[IMX386_NUM_SUPPLIES];
+	struct device *lens;	/* lens-focus device powered while streaming */
 	u32 delays_us[3];	/* after the last supply, after MCLK, after reset */
 	u32 max_line_mbps;	/* receiver's line throughput, MB/s; 0: none */
 
@@ -687,6 +692,47 @@ static int imx386_write_table(struct imx386 *s, const struct imx386_reg *regs,
 	return ret;
 }
 
+/*
+ * The focus actuator (lens-focus) stays powered while the sensor streams:
+ * a lens controller that shares the module with the sensor only answers
+ * then. Best effort: a lens that doesn't come up doesn't stop the stream.
+ */
+static void imx386_lens_get(struct imx386 *s)
+{
+	struct device_node *np;
+	struct i2c_client *client;
+	int ret;
+
+	np = of_parse_phandle(s->dev->of_node, "lens-focus", 0);
+	if (!np)
+		return;
+	client = of_find_i2c_device_by_node(np);
+	of_node_put(np);
+	if (!client)
+		return;
+	if (!client->dev.driver) {
+		put_device(&client->dev);
+		return;
+	}
+	ret = pm_runtime_resume_and_get(&client->dev);
+	if (ret) {
+		dev_warn(s->dev, "lens %s didn't power up: %d\n",
+			 dev_name(&client->dev), ret);
+		put_device(&client->dev);
+		return;
+	}
+	s->lens = &client->dev;
+}
+
+static void imx386_lens_put(struct imx386 *s)
+{
+	if (!s->lens)
+		return;
+	pm_runtime_put(s->lens);
+	put_device(s->lens);
+	s->lens = NULL;
+}
+
 static int imx386_enable_streams(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_state *state, u32 pad,
 				 u64 streams_mask)
@@ -706,9 +752,12 @@ static int imx386_enable_streams(struct v4l2_subdev *sd,
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&s->ctrls);
 	if (!ret)
+		imx386_lens_get(s);
+	if (!ret)
 		ret = cci_write(s->regmap, IMX386_REG_MODE_SELECT,
 				IMX386_MODE_STREAMING, NULL);
 	if (ret) {
+		imx386_lens_put(s);
 		pm_runtime_put(s->dev);
 		return ret;
 	}
@@ -748,6 +797,7 @@ static int imx386_disable_streams(struct v4l2_subdev *sd,
 	cci_read(s->regmap, IMX386_REG_FRAME_COUNT, &fc, NULL);
 	dev_info(s->dev, "stopping: frame_count %llu\n", fc);
 	cci_write(s->regmap, IMX386_REG_MODE_SELECT, IMX386_MODE_STANDBY, NULL);
+	imx386_lens_put(s);
 	pm_runtime_put(s->dev);
 
 	return 0;
@@ -932,15 +982,16 @@ static int imx386_probe(struct i2c_client *client)
 
 	for (i = 0; i < IMX386_NUM_SUPPLIES; i++) {
 		const char *name = imx386_supply_names[i];
+		/* vbb, vbuck and vana2; the module's other ones are not */
+		bool optional = i < 2 || i == IMX386_NUM_SUPPLIES - 1;
 
-		/* vbb and vbuck are optional; the module's own are not */
-		if (i < 2)
+		if (optional)
 			s->supplies[i] = devm_regulator_get_optional(dev, name);
 		else
 			s->supplies[i] = devm_regulator_get(dev, name);
 		if (IS_ERR(s->supplies[i])) {
 			ret = PTR_ERR(s->supplies[i]);
-			if (i < 2 && ret == -ENODEV) {
+			if (optional && ret == -ENODEV) {
 				s->supplies[i] = NULL;
 				continue;
 			}
@@ -1047,6 +1098,8 @@ static DEFINE_RUNTIME_DEV_PM_OPS(imx386_pm_ops, imx386_power_off,
 
 static const struct of_device_id imx386_of_match[] = {
 	{ .compatible = "sony,imx386", .data = (void *)IMX386_CHIP_ID },
+	/* Pixel 6a main camera: likewise */
+	{ .compatible = "sony,imx363", .data = (void *)IMX363_CHIP_ID },
 	/* Pixel 9a ultrawide: same CCS-style register map, own init and modes in its data file */
 	{ .compatible = "sony,imx712", .data = (void *)IMX712_CHIP_ID },
 	{ }
@@ -1064,5 +1117,5 @@ static struct i2c_driver imx386_driver = {
 };
 module_i2c_driver(imx386_driver);
 
-MODULE_DESCRIPTION("Sony IMX386 and IMX712 sensor driver");
+MODULE_DESCRIPTION("Sony IMX363, IMX386 and IMX712 sensor driver");
 MODULE_LICENSE("GPL");
