@@ -23,10 +23,14 @@ description:
 
 properties:
   compatible:
-    enum:
-      - google,gs201-csis
-      - google,zuma-csis
-      - google,zumapro-csis
+    oneOf:
+      - enum:
+          - google,gs201-csis
+          - google,zuma-csis
+          - google,zumapro-csis
+      - items:
+          - const: google,gs101-csis
+          - const: google,gs201-csis
 
   reg:
     minItems: 1

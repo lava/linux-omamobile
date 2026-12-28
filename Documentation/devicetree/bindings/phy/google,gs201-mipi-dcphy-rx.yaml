@@ -23,9 +23,13 @@ description:
 
 properties:
   compatible:
-    enum:
-      - google,gs201-mipi-dcphy-rx
-      - google,zumapro-mipi-dcphy-rx
+    oneOf:
+      - enum:
+          - google,gs201-mipi-dcphy-rx
+          - google,zumapro-mipi-dcphy-rx
+      - items:
+          - const: google,gs101-mipi-dcphy-rx
+          - const: google,gs201-mipi-dcphy-rx
 
   reg:
     maxItems: 1
