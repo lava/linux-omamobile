@@ -2254,6 +2254,29 @@
 			};
 		};
 
+		csis4: csis@1a480000 {
+			compatible = "google,gs101-csis", "google,gs201-csis";
+			reg = <0x1a480000 0x1000>, <0x1a4d0000 0x1000>,
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+			reg-names = "link", "dma", "wdma", "ebuf";
+			interrupts = <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "cam", "int";
+			phys = <&csis_dcphy 4>;
+			google,csis-link = <4>;
+			google,wdma-context = <0>;
+			google,csis-sysreg = <&sysreg_csis>;
+			status = "disabled";
+
+			port {
+				csis4_in: endpoint {
+				};
+			};
+		};
+
 		csis_dcphy: phy@1a4f0000 {
 			compatible = "google,gs101-mipi-dcphy-rx",
 				     "google,gs201-mipi-dcphy-rx";
