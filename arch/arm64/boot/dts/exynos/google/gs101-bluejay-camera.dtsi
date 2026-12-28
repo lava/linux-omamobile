@@ -112,6 +112,20 @@
 				regulator-max-microvolt = <3300000>;
 			};
 
+			/* the main module's lens: stock writes 0xaf and 0xaa */
+			cam_ldo3: ldo3 {
+				regulator-name = "vm_af";
+				regulator-min-microvolt = <2950000>;
+				regulator-max-microvolt = <2950000>;
+			};
+
+			/* like LDO2: the chip's default, 1.8 V; stock's limits */
+			cam_ldo4: ldo4 {
+				regulator-name = "vdda2_main";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3750000>;
+			};
+
 			/* stock writes selector 0xa0 */
 			cam_ldo5: ldo5 {
 				regulator-name = "vddd_front";
@@ -123,6 +137,12 @@
 				regulator-name = "vddd_cam";
 				regulator-min-microvolt = <500000>;
 				regulator-max-microvolt = <1200000>;
+			};
+
+			cam_ldo7: ldo7 {
+				regulator-name = "vdda_af";
+				regulator-min-microvolt = <2900000>;
+				regulator-max-microvolt = <2900000>;
 			};
 		};
 	};
@@ -205,6 +225,82 @@
 			};
 		};
 	};
+};
+
+/*
+ * Main camera: a Sony IMX363 at 0x10 on PERIC0 USI1, with an LC898129 for
+ * the lens at 0x3b. Stock's power-up: LDO15S, LDO3, LDO7, LDO1, LDO4, LDO6,
+ * reset released, MCLK (1 ms after each), 9 ms. MCLK is the 24.576 MHz
+ * oscillator, as the stock sensor settings expect.
+ *
+ * The bus needs the pads' pull-ups: without them about half of the power-ups
+ * end in a timeout reading the sensor's ID.
+ */
+&usi1 {
+	samsung,mode = <USI_MODE_I2C>;
+};
+
+&hsi2c1_bus {
+	samsung,pin-pud = <GS101_PIN_PULL_UP>;
+};
+
+&hsi2c_1 {
+	clock-frequency = <950000>;
+
+	cam_main: camera-sensor@10 {
+		compatible = "sony,imx363";
+		reg = <0x10>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor_mclk4_fn>;
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_LOW>;
+		vif-supply = <&s2mpg11_ldo15s>;
+		vdig-supply = <&cam_ldo6>;
+		vana-supply = <&cam_ldo1>;
+		vana2-supply = <&cam_ldo4>;
+		firmware-name = "omamobile/camera/imx363-main.bin";
+		lens-focus = <&cam_main_lens>;
+		orientation = <1>;	/* back */
+		rotation = <270>;	/* the same way round as the ultrawide */
+		status = "disabled";
+
+		port {
+			cam_main_out: endpoint {
+				remote-endpoint = <&csis0_in>;
+				data-lanes = <1 2 3 4>;
+				/*
+				 * 4032x3024, 2016x1512 and 2016x1136. The
+				 * receiver overflows with 4032x2272's 992256000.
+				 */
+				link-frequencies = /bits/ 64 <685056000
+							      367104000
+							      359424000>;
+			};
+		};
+	};
+
+	cam_main_lens: lens@3b {
+		compatible = "onnn,lc898129";
+		reg = <0x3b>;
+		vio-supply = <&s2mpg11_ldo15s>;
+		vm-supply = <&cam_ldo3>;
+		vdda-supply = <&cam_ldo7>;
+		onnn,focus-max = <1023>;
+		onnn,focus-near-high;
+		status = "disabled";
+	};
+};
+
+/* Link 0, as on the Pixel 7 Pro */
+&csis0 {
+	memory-region = <&camera_pool>;
+};
+
+&csis0_in {
+	remote-endpoint = <&cam_main_out>;
+	data-lanes = <1 2 3 4>;
 };
 
 /* Link 4, with link 5's lanes; found by trying: 0, 2 and 6 stay silent */
