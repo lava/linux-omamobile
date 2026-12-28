@@ -142,6 +142,7 @@
 		vana-supply = <&cam_ldo1>;
 		firmware-name = "omamobile/camera/imx386-uw.bin";
 		orientation = <1>;	/* back */
+		rotation = <270>;	/* upright in the Camera app, phone in portrait */
 		status = "disabled";
 
 		port {
