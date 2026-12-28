@@ -194,7 +194,7 @@
 		dvdd-supply = <&cam_ldo5>;
 		avdd-supply = <&cam_ldo2>;
 		orientation = <0>;	/* front */
-		rotation = <90>;
+		rotation = <270>;
 		status = "disabled";
 
 		port {
