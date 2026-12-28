@@ -195,9 +195,28 @@ static int qdsp6_dai_get_lpass_id(struct snd_soc_dai *cpu_dai)
 static int msm8916_qdsp6_dai_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	int mi2s = qdsp6_dai_get_lpass_id(cpu_dai);
+	struct snd_soc_dai *codec_dai;
+	int i, ret;
 
 	snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP);
-	return apq8016_dai_init(rtd, qdsp6_dai_get_lpass_id(cpu_dai));
+
+	if (mi2s == MI2S_QUINARY) {
+		/* MI2S_BCLK_RATE leaves 16 bit clocks for each of the two slots */
+		for_each_rtd_codec_dais(rtd, i, codec_dai) {
+			ret = snd_soc_dai_set_fmt(codec_dai, SND_SOC_DAIFMT_I2S |
+						  SND_SOC_DAIFMT_NB_NF |
+						  SND_SOC_DAIFMT_BC_FC);
+			if (ret && ret != -ENOTSUPP)
+				return ret;
+
+			ret = snd_soc_dai_set_tdm_slot(codec_dai, 0x3, 0x3, 2, 16);
+			if (ret && ret != -ENOTSUPP)
+				return ret;
+		}
+	}
+
+	return apq8016_dai_init(rtd, mi2s);
 }
 
 static int msm8916_qdsp6_startup(struct snd_pcm_substream *substream)
