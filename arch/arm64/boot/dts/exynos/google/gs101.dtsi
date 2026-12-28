@@ -2170,6 +2170,100 @@
 			status = "disabled";
 		};
 
+		/* Camera block (CSIS): routing system registers [Google GPL DT] */
+		sysreg_csis: syscon@1a420000 {
+			compatible = "google,gs101-csis-sysreg", "syscon";
+			reg = <0x1a420000 0x10000>;
+			status = "disabled";
+		};
+
+		/*
+		 * CSIS links, as on gs201 but for the interrupts: 0 and 1 have
+		 * four lanes each, 2 has two of its own or four with link 3's.
+		 * All feed CSIS WDMA context 0 with the EBUF bypassed, so they
+		 * stream one at a time. The block sits in pd_csis, which must
+		 * be on: these nodes don't take it yet, as its access settings
+		 * and clocks are not restored after a power cycle.
+		 */
+		csis0: csis@1a440000 {
+			compatible = "google,gs101-csis", "google,gs201-csis";
+			reg = <0x1a440000 0x1000>, <0x1a4d0000 0x1000>,
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+			reg-names = "link", "dma", "wdma", "ebuf";
+			interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "cam", "int";
+			phys = <&csis_dcphy 0>;
+			google,csis-link = <0>;
+			google,wdma-context = <0>;
+			google,csis-sysreg = <&sysreg_csis>;
+			status = "disabled";
+
+			port {
+				csis0_in: endpoint {
+				};
+			};
+		};
+
+		csis1: csis@1a450000 {
+			compatible = "google,gs101-csis", "google,gs201-csis";
+			reg = <0x1a450000 0x1000>, <0x1a4d0000 0x1000>,
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+			reg-names = "link", "dma", "wdma", "ebuf";
+			interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "cam", "int";
+			phys = <&csis_dcphy 1>;
+			google,csis-link = <1>;
+			google,wdma-context = <0>;
+			google,csis-sysreg = <&sysreg_csis>;
+			status = "disabled";
+
+			port {
+				csis1_in: endpoint {
+				};
+			};
+		};
+
+		csis2: csis@1a460000 {
+			compatible = "google,gs101-csis", "google,gs201-csis";
+			reg = <0x1a460000 0x1000>, <0x1a4d0000 0x1000>,
+			      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+			reg-names = "link", "dma", "wdma", "ebuf";
+			interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "cam", "int";
+			phys = <&csis_dcphy 2>;
+			google,csis-link = <2>;
+			google,wdma-context = <0>;
+			google,csis-sysreg = <&sysreg_csis>;
+			status = "disabled";
+
+			port {
+				csis2_in: endpoint {
+				};
+			};
+		};
+
+		csis_dcphy: phy@1a4f0000 {
+			compatible = "google,gs101-mipi-dcphy-rx",
+				     "google,gs201-mipi-dcphy-rx";
+			reg = <0x1a4f0000 0x4000>;
+			#phy-cells = <1>;
+			samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
+			google,reset-sysreg = <&sysreg_csis 0x500>;
+			status = "disabled";
+		};
+
 		cmu_dpu: clock-controller@1c000000 {
 			compatible = "google,gs101-cmu-dpu";
 			reg = <0x1c000000 0x10000>;
