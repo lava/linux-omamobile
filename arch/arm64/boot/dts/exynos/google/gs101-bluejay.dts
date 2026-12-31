@@ -299,6 +299,23 @@
 			led-max-microamp = <50000>;
 		};
 	};
+
+	/*
+	 * NFC: the NCI controller of the ST54J (NFC + eSE combo) at 0x08,
+	 * as Google's gs101-whitefin-nfc.dtsi wires it: interrupt gpa8-0,
+	 * reset gpp24-2, reference clock from the PMU's CLKOUT0 pad while the
+	 * controller is powered. The eSE side (SPI14, reset gpp26-3) is left
+	 * alone: no ese-present here.
+	 */
+	nfc: nfc@8 {
+		compatible = "st,st54j-i2c", "st,st21nfcc-i2c";
+		reg = <0x08>;
+		clocks = <&pmu_system_controller 0>;	/* CLKOUT0 */
+		interrupts-extended = <&gpa8 0 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&gpp24 2 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&nfc_rst>;
+		pinctrl-names = "default";
+	};
 };
 
 /*
@@ -402,6 +419,12 @@
 };
 
 &pinctrl_peric1 {
+	/* As stock: only the power-down pull; the driver owns the level. */
+	nfc_rst: nfc-rst-pins {
+		samsung,pins = "gpp24-2";
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_UP>;
+	};
+
 	hapt_amp_rst: hapt-amp-rst-pins {
 		samsung,pins = "gpp24-0";
 		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
