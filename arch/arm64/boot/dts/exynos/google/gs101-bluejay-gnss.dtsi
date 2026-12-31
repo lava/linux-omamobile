@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Broadcom BCM4775x GNSS receiver on PERIC0 USI5 SPI, 26 MHz, mode 3. Bus,
+ * pins and supplies are those of Google's gs101-bluejay dtbo, and the same as
+ * on the Pixel 6 Pro. Chip select is driven as a GPIO, like the
+ * touchscreen's. Disabled until it has been tested on a phone.
+ */
+
+&usi5 {
+	samsung,mode = <USI_MODE_SPI>;
+};
+
+&spi_5 {
+	pinctrl-0 = <&spi5_bus &gnss_cs>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpp10 3 GPIO_ACTIVE_LOW>;
+	num-cs = <1>;
+
+	gnss@0 {
+		compatible = "brcm,bcm4775-gnss";
+		reg = <0>;
+		spi-max-frequency = <26000000>;
+		spi-cpol;
+		spi-cpha;
+		interrupts-extended = <&gpa6 4 IRQ_TYPE_LEVEL_HIGH>;
+		/* Raw levels: lhd writes 1 to the nstandby attribute to run it */
+		nstandby-gpios = <&gpp0 2 GPIO_ACTIVE_HIGH>;
+		mcu-req-gpios = <&gpp1 1 GPIO_ACTIVE_HIGH>;
+		mcu-resp-gpios = <&gpp0 0 GPIO_ACTIVE_HIGH>;
+		host-req-gpios = <&gpa6 4 GPIO_ACTIVE_HIGH>;
+		vddcore-supply = <&{/firmware/power-management/pmic-2/regulators/ldo9s}>;
+		vddrf-supply = <&{/firmware/power-management/pmic-2/regulators/ldo10s}>;
+		vddaux-supply = <&{/firmware/power-management/pmic-2/regulators/ldo11s}>;
+		pinctrl-0 = <&gnss_nstandby &gnss_mcu_resp &gnss_mcu_req
+			     &gnss_host_req>;
+		pinctrl-names = "default";
+	};
+};
+
+&pinctrl_peric0 {
+	gnss_cs: gnss-cs-pins {
+		samsung,pins = "gpp10-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	gnss_mcu_req: gnss-mcu-req-pins {
+		samsung,pins = "gpp1-1";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+
+	gnss_mcu_resp: gnss-mcu-resp-pins {
+		samsung,pins = "gpp0-0";
+		samsung,pin-function = <GS101_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_DOWN>;
+	};
+
+	gnss_nstandby: gnss-nstandby-pins {
+		samsung,pins = "gpp0-2";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_far_alive {
+	gnss_host_req: gnss-host-req-pins {
+		samsung,pins = "gpa6-4";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
