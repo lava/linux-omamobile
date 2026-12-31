@@ -14,6 +14,7 @@
 #include "gs101-bluejay-wifi.dtsi"
 #include "gs101-bluejay-audio.dtsi"
 #include "gs101-bluejay-camera.dtsi"
+#include "gs101-bluejay-modem.dtsi"
 
 / {
 	model = "Bluejay";
@@ -135,22 +136,22 @@
 		no-map;
 	};
 
-	firmware-cp-rx@e8000000 {
+	cp_pktproc_mem: firmware-cp-rx@e8000000 {
 		reg = <0x0 0xe8000000 0x01c00000>;
 		no-map;
 	};
 
-	firmware-cp-tx@ee000000 {
+	cp_pktproc_ul_mem: firmware-cp-tx@ee000000 {
 		reg = <0x0 0xee000000 0x00400000>;
 		no-map;
 	};
 
-	firmware-cp-ipc@f0000000 {
+	cp_ipc_mem: firmware-cp-ipc@f0000000 {
 		reg = <0x0 0xf0000000 0x00800000>;
 		no-map;
 	};
 
-	firmware-cp-msi@f6200000 {
+	cp_msi_mem: firmware-cp-msi@f6200000 {
 		reg = <0x0 0xf6200000 0x00001000>;
 		no-map;
 	};
