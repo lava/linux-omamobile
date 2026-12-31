@@ -23,6 +23,8 @@
 #include <linux/devm-helpers.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
+#include <linux/math64.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/mutex.h>
@@ -69,8 +71,13 @@ struct s6e3fc3_desc {
 	bool wrap_lvl0_on_off;
 	bool has_te2;
 	bool has_c2_9d;
-	/* Google's P10 local HBM sequence for the fingerprint sensor */
-	bool has_lhbm;
+	/*
+	 * Local HBM for the fingerprint sensor, for panels that have it: the
+	 * gamma and the circle's place, sent before each LHBM on.
+	 */
+	void (*lhbm_setup)(struct mipi_dsi_multi_context *ctx, const u8 *gamma);
+	/* what the vendor driver makes of the factory gamma, if anything */
+	void (*lhbm_adjust_gamma)(u8 *gamma);
 	void (*init)(struct mipi_dsi_multi_context *ctx);
 	void (*post_dsc)(struct mipi_dsi_multi_context *ctx);
 };
@@ -156,6 +163,20 @@ static void s6e3fc3_lhbm_stop(struct s6e3fc3 *ctx);
 #define s6e3fc3_freq_update(ctx) \
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xf7, 0x0f)
 
+/* 0xb0 takes 10-bit offsets from here on */
+static void s6e3fc3_offsets_10bit(struct mipi_dsi_multi_context *ctx)
+{
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x28, 0xf2);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xf2, 0xcc);
+}
+
+/* and 8-bit ones again */
+static void s6e3fc3_offsets_8bit(struct mipi_dsi_multi_context *ctx)
+{
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x00, 0x28, 0xf2);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xf2, 0xc4);
+}
+
 static void s6e3fc3_reset(struct s6e3fc3 *ctx)
 {
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
@@ -218,7 +239,7 @@ static void s6e3fc3_p10_init(struct mipi_dsi_multi_context *ctx)
 
 /*
  * Cold init of the Pixel 6a's panel (Google's s6e3fc3_6a_init_cmds), 60 Hz
- * only. The local HBM circle's position is left out, as local HBM is.
+ * only. The local HBM circle's position goes with each local HBM on instead.
  */
 static void s6e3fc3_6a_init(struct mipi_dsi_multi_context *ctx)
 {
@@ -552,6 +573,8 @@ static int s6e3fc3_lhbm_gamma_read(struct s6e3fc3 *ctx)
 					S6E3FC3_LHBM_GAMMA_LEN);
 		if (ret == S6E3FC3_LHBM_GAMMA_LEN) {
 			ctx->lhbm_gamma[0] = 0x65;
+			if (ctx->desc->lhbm_adjust_gamma)
+				ctx->desc->lhbm_adjust_gamma(gamma);
 			dev_info(&ctx->dsi->dev, "LHBM gamma %*phN\n",
 				 S6E3FC3_LHBM_GAMMA_LEN, gamma);
 		} else {
@@ -569,14 +592,102 @@ static int s6e3fc3_lhbm_gamma_read(struct s6e3fc3 *ctx)
 }
 
 /*
- * Local HBM: Google's s6e3fc3_p10_lhbm_gamma_write() (the HS gamma, then
- * the DVT1+ fix for an LHBM too bright with HBM, which every phone panel
- * gets) and s6e3fc3_p10_send_lhbm_location_cmds(), then WRCTRLD with the
- * LHBM bit. The circle is centred on the sensor (x 0x21c, y 0x6b1 in
- * panel pixels) with size 0x63. The vendor driver sends the gamma and
- * the location at each cold init; here they go with each LHBM on, which
- * also covers a panel taken over from the bootloader. Off is WRCTRLD
- * back to normal. Called with ctx->lock held, on a prepared panel.
+ * Google's s6e3fc3_p10_lhbm_gamma_write() (the HS gamma, then the DVT1+ fix
+ * for an LHBM too bright with HBM, which every phone panel gets) and
+ * s6e3fc3_p10_send_lhbm_location_cmds(). The circle is centred on the
+ * sensor (x 0x21c, y 0x6b1 in panel pixels) with size 0x63.
+ */
+static void s6e3fc3_p10_lhbm_setup(struct mipi_dsi_multi_context *ctx,
+				   const u8 *gamma)
+{
+	s6e3fc3_unlock_lvl2(ctx);
+	if (gamma) {
+		s6e3fc3_offsets_10bit(ctx);
+		/* HS gamma */
+		mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x03, 0xcd, 0x65);
+		mipi_dsi_dcs_write_buffer_multi(ctx, gamma,
+						1 + S6E3FC3_LHBM_GAMMA_LEN);
+		/* LHBM brightness with HBM */
+		mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0x6c, 0x66);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0x66, 0x39, 0x39, 0x39,
+					     0x3c, 0x3c, 0x3c);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0x90, 0x66);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0x66, 0x2c, 0x2c, 0x2c,
+					     0x32, 0x32, 0x32);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0xb4, 0x66);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0x66, 0x1e, 0x1e, 0x1e,
+					     0x15, 0x15, 0x15);
+		s6e3fc3_offsets_8bit(ctx);
+	}
+	s6e3fc3_unlock_lvl3(ctx);
+	s6e3fc3_offsets_10bit(ctx);
+	/* box location */
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0x33, 0x68);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x68, 0xcc);
+	/* centre position and size */
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0x34, 0x68);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x68, 0x21, 0xc6, 0xb1, 0x63);
+	s6e3fc3_offsets_8bit(ctx);
+	s6e3fc3_lock_lvl3(ctx);
+	s6e3fc3_lock_lvl2(ctx);
+}
+
+/*
+ * The Pixel 6a's: Google's s6e3fc3_6a_lhbm_gamma_write(), then the circle's
+ * place from s6e3fc3_6a_init_cmds, centred at x 0x21c, y 0x6b3. Google's
+ * driver sets neither a size nor a box location here, and has no fix for
+ * LHBM with HBM.
+ */
+static void s6e3fc3_6a_lhbm_setup(struct mipi_dsi_multi_context *ctx,
+				  const u8 *gamma)
+{
+	s6e3fc3_unlock_lvl2(ctx);
+	if (gamma) {
+		s6e3fc3_offsets_10bit(ctx);
+		mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x03, 0xc8, 0x65);
+		mipi_dsi_dcs_write_buffer_multi(ctx, gamma,
+						1 + S6E3FC3_LHBM_GAMMA_LEN);
+		s6e3fc3_offsets_8bit(ctx);
+	}
+	s6e3fc3_unlock_lvl3(ctx);
+	s6e3fc3_offsets_10bit(ctx);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb0, 0x01, 0x34, 0x68);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x68, 0x21, 0xc6, 0xb3);
+	s6e3fc3_offsets_8bit(ctx);
+	s6e3fc3_lock_lvl3(ctx);
+	s6e3fc3_lock_lvl2(ctx);
+}
+
+/*
+ * Google's s6e3fc3_6a_update_lhbm_gamma(): red, green and blue times
+ * 1.076923077, 1.061566485 and 1.065269461 ("ratio provided by HW"),
+ * rounded. Each is 12 bits: the high four share the first two bytes, the
+ * low eight have one byte each. Google's driver doesn't expect a product
+ * above 12 bits; here it stops at the maximum.
+ */
+static void s6e3fc3_6a_lhbm_adjust_gamma(u8 *gamma)
+{
+	u32 r = (gamma[0] & 0x0f) << 8 | gamma[2];
+	u32 g = (gamma[1] & 0xf0) << 4 | gamma[3];
+	u32 b = (gamma[1] & 0x0f) << 8 | gamma[4];
+
+	r = min(DIV_ROUND_CLOSEST_ULL(r * 1076923077ULL, 1000000000), 0xfff);
+	g = min(DIV_ROUND_CLOSEST_ULL(g * 1061566485ULL, 1000000000), 0xfff);
+	b = min(DIV_ROUND_CLOSEST_ULL(b * 1065269461ULL, 1000000000), 0xfff);
+
+	gamma[0] = r >> 8;
+	gamma[1] = (g >> 4 & 0xf0) | b >> 8;
+	gamma[2] = r & 0xff;
+	gamma[3] = g & 0xff;
+	gamma[4] = b & 0xff;
+}
+
+/*
+ * Local HBM: the panel's own lhbm_setup(), then WRCTRLD with the LHBM bit.
+ * The vendor driver sends the gamma and the location at each cold init;
+ * here they go with each LHBM on, which also covers a panel taken over from
+ * the bootloader. Off is WRCTRLD back to normal. Called with ctx->lock
+ * held, on a prepared panel.
  */
 static int s6e3fc3_set_lhbm(struct s6e3fc3 *ctx, bool on)
 {
@@ -590,44 +701,8 @@ static int s6e3fc3_set_lhbm(struct s6e3fc3 *ctx, bool on)
 	}
 
 	if (on) {
-		s6e3fc3_unlock_lvl2(&dsi_ctx);
-		if (ctx->lhbm_gamma[0]) {
-			/* 10-bit offsets */
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x28, 0xf2);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0xcc);
-			/* HS gamma */
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x03, 0xcd, 0x65);
-			mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, ctx->lhbm_gamma,
-							sizeof(ctx->lhbm_gamma));
-			/* LHBM brightness with HBM */
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0x6c, 0x66);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x66, 0x39, 0x39, 0x39,
-						     0x3c, 0x3c, 0x3c);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0x90, 0x66);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x66, 0x2c, 0x2c, 0x2c,
-						     0x32, 0x32, 0x32);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0xb4, 0x66);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x66, 0x1e, 0x1e, 0x1e,
-						     0x15, 0x15, 0x15);
-			/* 8-bit offsets */
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x00, 0x28, 0xf2);
-			mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0xc4);
-		}
-		s6e3fc3_unlock_lvl3(&dsi_ctx);
-		/* 10-bit offsets */
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x28, 0xf2);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0xcc);
-		/* box location */
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0x33, 0x68);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x68, 0xcc);
-		/* centre position and size */
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x01, 0x34, 0x68);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x68, 0x21, 0xc6, 0xb1, 0x63);
-		/* 8-bit offsets */
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x00, 0x28, 0xf2);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0xc4);
-		s6e3fc3_lock_lvl3(&dsi_ctx);
-		s6e3fc3_lock_lvl2(&dsi_ctx);
+		ctx->desc->lhbm_setup(&dsi_ctx, ctx->lhbm_gamma[0] ?
+				      ctx->lhbm_gamma : NULL);
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
 					     S6E3FC3_WRCTRLD_BCTRL |
 					     S6E3FC3_WRCTRLD_LOCAL_HBM);
@@ -930,7 +1005,7 @@ static int s6e3fc3_probe(struct mipi_dsi_device *dsi)
 					   s6e3fc3_lhbm_off_work);
 	if (ret)
 		return ret;
-	if (desc->has_lhbm) {
+	if (desc->lhbm_setup) {
 		ret = devm_device_add_group(&bl->dev, &s6e3fc3_bl_group);
 		if (ret)
 			return ret;
@@ -981,7 +1056,7 @@ static const struct s6e3fc3_desc s6e3fc3_p10_desc = {
 	.wrap_lvl0_on_off = false,
 	.has_te2 = true,
 	.has_c2_9d = true,
-	.has_lhbm = true,
+	.lhbm_setup = s6e3fc3_p10_lhbm_setup,
 	.init = s6e3fc3_p10_init,
 	.post_dsc = NULL,
 };
@@ -996,6 +1071,8 @@ static const struct s6e3fc3_desc s6e3fc3_6a_desc = {
 	.wrap_lvl0_on_off = false,
 	.has_te2 = false,
 	.has_c2_9d = true,
+	.lhbm_setup = s6e3fc3_6a_lhbm_setup,
+	.lhbm_adjust_gamma = s6e3fc3_6a_lhbm_adjust_gamma,
 	.init = s6e3fc3_6a_init,
 	.post_dsc = NULL,
 };
