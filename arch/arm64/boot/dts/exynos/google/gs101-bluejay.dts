@@ -15,6 +15,7 @@
 #include "gs101-bluejay-audio.dtsi"
 #include "gs101-bluejay-camera.dtsi"
 #include "gs101-bluejay-modem.dtsi"
+#include "gs101-bluejay-fingerprint.dtsi"
 
 / {
 	model = "Bluejay";

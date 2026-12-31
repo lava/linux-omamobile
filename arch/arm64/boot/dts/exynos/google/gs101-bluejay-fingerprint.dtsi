@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Goodix optical under-display fingerprint sensor, from Google's
+ * gs101-bluejay-fingerprint.dtsi. Trusty owns its SPI bus; Linux only
+ * switches its supply (L27M_UDFPS_AVDD in the stock dtbo), reset and
+ * interrupt lines. Disabled until it has been tested on a phone.
+ */
+
+/ {
+	fingerprint {
+		compatible = "goodix,g7-udfps";
+		interrupt-parent = <&gpa9>;
+		interrupts = <2 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&gpp4 3 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&{/firmware/power-management/pmic-1/regulators/ldo27m}>;
+		pinctrl-0 = <&fp_irq &fp_reset>;
+		pinctrl-names = "default";
+		status = "disabled";
+	};
+};
+
+&pinctrl_gpio_alive {
+	fp_irq: fp-irq-pins {
+		samsung,pins = "gpa9-2";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+&pinctrl_peric0 {
+	fp_reset: fp-reset-pins {
+		samsung,pins = "gpp4-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+};
